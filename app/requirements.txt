@@ -1,0 +1,10 @@
+# Packages for the deployed Streamlit app (Streamlit Community Cloud reads this file).
+# scikit-learn is pinned to the version the deployment model was trained with.
+scikit-learn==1.9.1
+numpy
+pandas
+scipy
+joblib
+streamlit
+jinja2>=3.1.2
+matplotlib

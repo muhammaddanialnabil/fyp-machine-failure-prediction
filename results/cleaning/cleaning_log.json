@@ -1,0 +1,173 @@
+{
+  "1_loaded": {
+    "rows": 10000,
+    "columns": 14
+  },
+  "2_renamed_columns": {
+    "UDI": "udi",
+    "Product ID": "product_id",
+    "Type": "type",
+    "Air temperature [K]": "air_temp_k",
+    "Process temperature [K]": "process_temp_k",
+    "Rotational speed [rpm]": "rot_speed_rpm",
+    "Torque [Nm]": "torque_nm",
+    "Tool wear [min]": "tool_wear_min",
+    "Machine failure": "machine_failure",
+    "TWF": "twf",
+    "HDF": "hdf",
+    "PWF": "pwf",
+    "OSF": "osf",
+    "RNF": "rnf"
+  },
+  "3_missing_values": {
+    "udi": 0,
+    "product_id": 0,
+    "type": 0,
+    "air_temp_k": 0,
+    "process_temp_k": 0,
+    "rot_speed_rpm": 0,
+    "torque_nm": 0,
+    "tool_wear_min": 0,
+    "machine_failure": 0,
+    "twf": 0,
+    "hdf": 0,
+    "pwf": 0,
+    "osf": 0,
+    "rnf": 0
+  },
+  "4_duplicates": {
+    "duplicate_udi": 0,
+    "duplicate_product_id": 0,
+    "duplicate_rows_same_inputs_and_label": 0
+  },
+  "5_non_numeric_values": {
+    "air_temp_k": 0,
+    "process_temp_k": 0,
+    "rot_speed_rpm": 0,
+    "torque_nm": 0,
+    "tool_wear_min": 0
+  },
+  "6_categories": {
+    "type_values": {
+      "L": 6000,
+      "M": 2997,
+      "H": 1003
+    },
+    "product_id_letter_matches_type": 10000,
+    "label_values": [
+      0,
+      1
+    ]
+  },
+  "7_validity": {
+    "air_temp_k": {
+      "min": 295.3,
+      "max": 304.5
+    },
+    "process_temp_k": {
+      "min": 305.7,
+      "max": 313.8
+    },
+    "rot_speed_rpm": {
+      "min": 1168.0,
+      "max": 2886.0
+    },
+    "torque_nm": {
+      "min": 3.8,
+      "max": 76.6
+    },
+    "tool_wear_min": {
+      "min": 0.0,
+      "max": 253.0
+    },
+    "negative_or_zero_speed": 0,
+    "negative_torque": 0,
+    "negative_tool_wear": 0,
+    "process_not_hotter_than_air": 0,
+    "temperature_difference_range_k": [
+      7.6,
+      12.1
+    ]
+  },
+  "8_outliers_iqr": {
+    "air_temp_k": {
+      "outliers": 0,
+      "failures_among_outliers": 0,
+      "failure_rate_outliers_percent": null,
+      "failure_rate_others_percent": 3.4
+    },
+    "process_temp_k": {
+      "outliers": 0,
+      "failures_among_outliers": 0,
+      "failure_rate_outliers_percent": null,
+      "failure_rate_others_percent": 3.4
+    },
+    "rot_speed_rpm": {
+      "outliers": 418,
+      "failures_among_outliers": 35,
+      "failure_rate_outliers_percent": 8.4,
+      "failure_rate_others_percent": 3.2
+    },
+    "torque_nm": {
+      "outliers": 69,
+      "failures_among_outliers": 62,
+      "failure_rate_outliers_percent": 89.9,
+      "failure_rate_others_percent": 2.8
+    },
+    "tool_wear_min": {
+      "outliers": 0,
+      "failures_among_outliers": 0,
+      "failure_rate_outliers_percent": null,
+      "failure_rate_others_percent": 3.4
+    }
+  },
+  "9_label_consistency": {
+    "failures": 339,
+    "failure_rate_percent": 3.39,
+    "failure_with_no_mode_flag": 9,
+    "mode_flag_without_failure": 18,
+    "mode_flag_without_failure_by_mode": {
+      "twf": 0,
+      "hdf": 0,
+      "pwf": 0,
+      "osf": 0,
+      "rnf": 18
+    }
+  },
+  "10_encoding": {
+    "type_code": {
+      "L": 0,
+      "M": 1,
+      "H": 2
+    }
+  },
+  "11_columns_for_model": {
+    "inputs": [
+      "type_code",
+      "air_temp_k",
+      "process_temp_k",
+      "rot_speed_rpm",
+      "torque_nm",
+      "tool_wear_min"
+    ],
+    "target": "machine_failure",
+    "never_inputs_reveal_answer": [
+      "twf",
+      "hdf",
+      "pwf",
+      "osf",
+      "rnf"
+    ],
+    "never_inputs_identifiers": [
+      "udi",
+      "product_id"
+    ]
+  },
+  "12_decisions": [
+    "No rows deleted: no missing values, no duplicates, all values physically valid.",
+    "Outliers kept: they are real operating extremes and they hold a large share of the failures.",
+    "Label kept as given; the 27 inconsistent rows are marked in label_check, not changed.",
+    "Scaling is NOT done here: it is fitted on the training split only, inside the model pipeline.",
+    "Class imbalance (3.39 % failures) is handled in modelling, not by deleting or copying rows."
+  ]
+}

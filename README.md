@@ -1,0 +1,87 @@
+# FYP: Machine Failure Prediction Using a Modified Random Forest for Automated Predictive Maintenance
+
+Software-only project on the public AI4I 2020 dataset (10,000 machine records, 339 failures).
+It cleans and analyses the data, compares ten machine-learning methods, builds a modified Random
+Forest (feature engineering + grid-search tuning + decision threshold chosen on validation), and runs
+it inside an automated alert-and-work-order application. Everything is free and runs on a normal
+laptop or Google Colab. No hardware is needed.
+
+## Quick start
+
+```bash
+python -m venv .venv
+# Windows:  .venv\Scripts\activate        macOS/Linux:  source .venv/bin/activate
+pip install -r requirements.txt
+
+python -m fyp_pdm.cleaning            # 10 cleaning checks -> data/ai4i2020_clean.csv, results/cleaning/
+python -m fyp_pdm.compare_algorithms  # ~10 min: 10 methods + modified RF steps M0-M3 + hybrids -> results/tables/
+python -m fyp_pdm.train_modified_rf   # ~10 min: FINAL MODEL, 5 splits -> results/model/final_model.joblib
+python -m fyp_pdm.replay              # replay 2,000 test records through the alert engine -> results/replay/
+python -m fyp_pdm.proposal_figures    # all proposal figures -> results/figures/
+python -m pytest -q                   # unit tests
+streamlit run app/streamlit_app.py    # the application (needs train_modified_rf first)
+```
+
+Optional: `python -m fyp_pdm.replicate_p1` re-implements the protocol of Su and Tseng [1].
+Most of the run time is the grid search (about 25 minutes in total on a 2-core machine).
+
+If the app shows a scikit-learn version warning, run `python -m fyp_pdm.train_modified_rf` again on
+your machine; it rebuilds `results/model/final_model.joblib`.
+
+## Windows one-click (FYP2)
+
+| Double-click | What it does |
+| --- | --- |
+| `run_training_live.bat` | Trains the modified Random Forest live on this laptop (~45 s), prints every step and all 120 grid-search fits, saves `results/model/deploy_model.joblib` |
+| `run_app.bat` | Starts the monitoring application at http://localhost:8501 (Live monitor, Check one machine, Batch prediction, Maintenance log, Model performance, About). Alerts and work orders are saved in `results/deployment/` |
+| `run_tests.bat` | Runs the 13 automated tests |
+
+The first run creates a Python environment in `%USERPROFILE%\fyp_live_venv` (needs Python 3 and internet once).
+
+FYP2 robustness study (20 splits x 5 models, Wilcoxon tests): `python -m fyp_pdm.robustness --budget=125` (repeat until done), then `python -m fyp_pdm.robustness --summary`.
+
+## Folder map
+
+| Path | What it is |
+| --- | --- |
+| `data/ai4i2020.csv` | The dataset (CC BY 4.0). SHA-256 is in `data/README.md` |
+| `notebooks/01_data_cleaning_and_EDA.ipynb` | Colab notebook: cleaning + exploratory data analysis, no setup needed |
+| `fyp_pdm/config.py` | Seeds, split sizes, alert settings, documented engineering limits |
+| `fyp_pdm/data.py` | Load, validate, split (60/20/20 stratified) |
+| `fyp_pdm/cleaning.py` | Data cleaning (10 checks) and the cleaning log |
+| `fyp_pdm/features.py` | Engineered features (power, temperature difference, strain) + the leakage guard |
+| `fyp_pdm/evaluate.py` | Metrics, threshold choice, bootstrap intervals, recall by failure mode |
+| `fyp_pdm/compare_algorithms.py` | Evidence for the method: 10 methods, modified RF steps, hybrids |
+| `fyp_pdm/train_modified_rf.py` | The final modified Random Forest, 5 splits, saved model |
+| `fyp_pdm/monitor.py` | Alert engine: input checks, NORMAL / WARNING / CRITICAL, work orders |
+| `fyp_pdm/replay.py` | Simulated data stream + equality, quality and speed checks |
+| `fyp_pdm/proposal_figures.py` | All figures used in the FYP1 proposal |
+| `fyp_pdm/figures.py`, `fyp_pdm/experiments.py` | Earlier feature study (kept for reference; not needed for the proposal) |
+| `fyp_pdm/replicate_p1.py` | Own re-implementation of the protocol of Su and Tseng [1] |
+| `fyp_pdm/robustness.py` | FYP2: 20-split comparison of five models with Friedman and Wilcoxon tests |
+| `fyp_pdm/live_train.py` | FYP2: live, step-by-step training on the laptop; writes the deployment model |
+| `app/streamlit_app.py` | The application (live monitor, check one machine, batch prediction, maintenance log, model performance, about) |
+| `tests/test_project.py` | Unit tests |
+| `docs/VIVA_PREP.md` | Questions you must be able to answer at the proposal defence |
+| `results/` | Generated tables, figures, logs, model |
+
+## Results at a glance (mean +- SD over 5 test splits; seed 42 in brackets)
+
+- Standard Random Forest: F1 0.688 +- 0.076 (0.661).
+- Modified Random Forest: F1 0.880 +- 0.019 (0.906); precision 0.976 (0.967); recall 0.803 (0.853).
+- Each step: feature engineering +0.180, tuning +0.007, threshold +0.005. Hybrids (SMOTE + RF 0.744,
+  k-means + RF 0.868) and class weights (0.814) do not beat it.
+- Algorithm comparison (raw inputs): RF 0.729, gradient boosting 0.724, neural network 0.698,
+  SVM 0.616, KNN 0.551, logistic regression 0.506, k-means 0.226, Isolation Forest 0.144.
+- Recall by failure type: power 98.9 %, overstrain 98.9 %, heat 92.4 %, tool wear 2.2 % (random by design).
+- Replay: 2,000 records, 60 CRITICAL (58 real failures) + 8 WARNING, identical to offline, median 18 ms per record.
+
+## Read this before you submit
+
+1. The proposal is a starting point. You must understand every part and be able to explain it in your own words.
+2. Check your university's rule on AI assistance and declare it if required.
+3. The data are synthetic. Do not claim the system works on real machines.
+4. Open the five papers and confirm each sentence you cite. See `docs/VIVA_PREP.md`.
+5. The stop command and work orders are simulated. No real equipment is controlled.
+
+Dataset: AI4I 2020 Predictive Maintenance Dataset, UCI Machine Learning Repository, doi 10.24432/C5HS5C (CC BY 4.0).

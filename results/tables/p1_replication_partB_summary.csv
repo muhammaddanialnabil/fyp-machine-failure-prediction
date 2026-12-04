@@ -1,0 +1,13 @@
+features,setting,precision_mean,precision_std,recall_mean,recall_std,f1_mean,f1_std,macro_f1_mean,macro_f1_std
+original (6),SMOTE + balanced (P1 protocol),0.534,0.046,0.774,0.022,0.631,0.033,0.807,0.017
+original (6),"no resampling, no weights (this project)",0.911,0.047,0.568,0.085,0.697,0.068,0.844,0.035
+original (6),"no resampling, balanced",0.93,0.045,0.485,0.052,0.636,0.041,0.813,0.021
+original (6),SMOTE only,0.534,0.046,0.774,0.022,0.631,0.033,0.807,0.017
+P1 physics-informed (12),SMOTE + balanced (P1 protocol),0.675,0.006,0.835,0.032,0.746,0.012,0.868,0.006
+P1 physics-informed (12),"no resampling, no weights (this project)",0.972,0.019,0.803,0.069,0.878,0.045,0.937,0.023
+P1 physics-informed (12),"no resampling, balanced",0.965,0.01,0.75,0.076,0.843,0.053,0.919,0.027
+P1 physics-informed (12),SMOTE only,0.675,0.006,0.835,0.032,0.746,0.012,0.868,0.006
+this project's 3 features (9),SMOTE + balanced (P1 protocol),0.647,0.045,0.835,0.067,0.729,0.05,0.859,0.026
+this project's 3 features (9),"no resampling, no weights (this project)",0.979,0.019,0.806,0.071,0.883,0.043,0.939,0.022
+this project's 3 features (9),"no resampling, balanced",0.966,0.01,0.774,0.07,0.858,0.048,0.927,0.025
+this project's 3 features (9),SMOTE only,0.647,0.045,0.835,0.067,0.729,0.05,0.859,0.026

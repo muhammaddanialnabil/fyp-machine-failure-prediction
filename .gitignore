@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+results/cache/
+results/live_run/
+results/deployment/
+_previous_cloud_results/
+data/metropt3/
+results/realdata/windows.csv.gz

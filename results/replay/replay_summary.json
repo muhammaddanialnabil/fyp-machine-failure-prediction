@@ -1,0 +1,37 @@
+{
+  "records": 2000,
+  "level_counts": {
+    "NORMAL": 1932,
+    "CRITICAL": 60,
+    "WARNING": 8
+  },
+  "level_by_true_label": {
+    "0": {
+      "CRITICAL": 2,
+      "NORMAL": 1924,
+      "WARNING": 6
+    },
+    "1": {
+      "CRITICAL": 58,
+      "NORMAL": 8,
+      "WARNING": 2
+    }
+  },
+  "work_orders": 60,
+  "critical_precision": 0.9666666666666667,
+  "critical_recall": 0.8529411764705882,
+  "warning_or_critical_recall": 0.8823529411764706,
+  "warning_or_critical_flag_rate": 0.034,
+  "max_abs_prob_difference_vs_batch": 0.0,
+  "level_agreement_with_batch": 1.0,
+  "latency_ms": {
+    "median": 10.685142499994527,
+    "mean": 10.786338700001295,
+    "p95": 11.515782449919243,
+    "p99": 13.21139835997883,
+    "max": 34.0727139999899
+  },
+  "threshold_critical": 0.5430866555321918,
+  "threshold_warning": 0.2715433277660959,
+  "model": "Modified Random Forest"
+}

@@ -1,0 +1,32 @@
+{
+  "n_splits": 20,
+  "friedman_p": 4.3111589626198856e-14,
+  "modified_rf_vs_histgb_fe": {
+    "mean_f1_gain": 0.0319,
+    "wins": 18,
+    "ties": 0,
+    "losses": 2,
+    "wilcoxon_p": 6.29425048828125e-05
+  },
+  "modified_rf_vs_rf_tuned_raw": {
+    "mean_f1_gain": 0.1283,
+    "wins": 20,
+    "ties": 0,
+    "losses": 0,
+    "wilcoxon_p": 1.9073486328125e-06
+  },
+  "modified_rf_vs_standard_rf": {
+    "mean_f1_gain": 0.176,
+    "wins": 20,
+    "ties": 0,
+    "losses": 0,
+    "wilcoxon_p": 1.9073486328125e-06
+  },
+  "modified_rf_vs_xgboost_fe": {
+    "mean_f1_gain": 0.0527,
+    "wins": 19,
+    "ties": 0,
+    "losses": 1,
+    "wilcoxon_p": 1.33514404296875e-05
+  }
+}

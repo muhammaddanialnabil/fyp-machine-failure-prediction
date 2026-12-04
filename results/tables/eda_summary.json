@@ -1,0 +1,116 @@
+{
+  "balance": {
+    "normal": 9661,
+    "failure": 339,
+    "ratio_normal_per_failure": 28.49852507374631
+  },
+  "by_type": {
+    "L": {
+      "records": 6000,
+      "failures": 235,
+      "rate_percent": 3.92
+    },
+    "M": {
+      "records": 2997,
+      "failures": 83,
+      "rate_percent": 2.77
+    },
+    "H": {
+      "records": 1003,
+      "failures": 21,
+      "rate_percent": 2.09
+    }
+  },
+  "heat_zone": {
+    "records_in_zone": 115,
+    "failures_in_zone": 115,
+    "hdf_in_zone": 115,
+    "hdf_total": 115
+  },
+  "by_tool_wear": {
+    "0\u201349": {
+      "records": 2349,
+      "failures": 52,
+      "rate_percent": 2.21
+    },
+    "50\u201399": {
+      "records": 2271,
+      "failures": 51,
+      "rate_percent": 2.25
+    },
+    "100\u2013149": {
+      "records": 2290,
+      "failures": 52,
+      "rate_percent": 2.27
+    },
+    "150\u2013199": {
+      "records": 2289,
+      "failures": 61,
+      "rate_percent": 2.66
+    },
+    "200\u2013253": {
+      "records": 801,
+      "failures": 123,
+      "rate_percent": 15.36
+    }
+  },
+  "power_outside_band": {
+    "records": 95,
+    "failures": 95,
+    "pwf": 95,
+    "pwf_total": 95
+  },
+  "strain_over_limit": {
+    "records": 98,
+    "failures": 98,
+    "osf": 98,
+    "osf_total": 98
+  },
+  "medians": {
+    "Air temperature [K]": {
+      "normal": 300.0,
+      "failure": 301.6
+    },
+    "Process temperature [K]": {
+      "normal": 310.0,
+      "failure": 310.4
+    },
+    "Rotational speed [rpm]": {
+      "normal": 1507.0,
+      "failure": 1365.0
+    },
+    "Torque [Nm]": {
+      "normal": 39.9,
+      "failure": 53.7
+    },
+    "Tool wear [min]": {
+      "normal": 107.0,
+      "failure": 165.0
+    },
+    "power_W": {
+      "normal": 6243.04622504222,
+      "failure": 7611.429737166327
+    },
+    "temp_diff_K": {
+      "normal": 9.800000000000011,
+      "failure": 9.299999999999955
+    },
+    "strain_minNm": {
+      "normal": 3952.7999999999997,
+      "failure": 7681.799999999999
+    }
+  },
+  "correlation_with_failure": {
+    "Air temperature [K]": 0.083,
+    "Process temperature [K]": 0.036,
+    "Rotational speed [rpm]": -0.044,
+    "Torque [Nm]": 0.191,
+    "Tool wear [min]": 0.105,
+    "power_W": 0.176,
+    "temp_diff_K": -0.112,
+    "strain_minNm": 0.19,
+    "type_code": -0.037
+  },
+  "corr_speed_torque": -0.875,
+  "corr_air_process": 0.876
+}
