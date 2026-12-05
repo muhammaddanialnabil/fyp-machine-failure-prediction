@@ -4,7 +4,7 @@ Run from the project folder:   streamlit run app/streamlit_app.py      (Windows:
 
 Tabs: Live monitor (simulated sensor stream with alerts and work orders), Check one machine,
 Batch prediction (upload a CSV of records), Maintenance log (open / close work orders),
-Model performance, About. Alerts and work orders are saved in results/deployment/ so they survive a
+Model performance, Real-machine validation (MetroPT-3), About. Alerts and work orders are saved in results/deployment/ so they survive a
 restart. Nothing here controls real equipment: the STOP command and the work orders are simulated.
 """
 import json
@@ -358,8 +358,10 @@ threshold chosen on validation data. Trained on 6,000 records of the synthetic A
 
 **Saved records:** alerts in `results/deployment/alert_log.csv`, work orders in `results/deployment/work_orders.csv`.
 
-**Limits:** the data is synthetic, so the numbers show the method works on this benchmark, not that it would
-work on a real machine. Tool-wear and random failures are rarely predictable from these inputs.
+**Limits:** AI4I 2020 is synthetic. On the real MetroPT-3 compressor data (Real-machine validation tab), tuning
+and the validation-chosen threshold carried over (the tuned Random Forest detected all four air leaks), but the
+engineered inputs did not, so they must be redesigned for each machine. Tool-wear and random failures are rarely
+predictable from the AI4I 2020 inputs.
 
 Muhammad Danial Nabil bin Zahid (A23KE0445) · Supervisor: Dr Nurul Aqilla Khamis · Universiti Teknologi Malaysia
 """)

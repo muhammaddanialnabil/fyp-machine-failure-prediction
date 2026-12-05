@@ -35,7 +35,7 @@ your machine; it rebuilds `results/model/final_model.joblib`.
 | Double-click | What it does |
 | --- | --- |
 | `run_training_live.bat` | Trains the modified Random Forest live on this laptop (~45 s), prints every step and all 120 grid-search fits, saves `results/model/deploy_model.joblib` |
-| `run_app.bat` | Starts the monitoring application at http://localhost:8501 (Live monitor, Check one machine, Batch prediction, Maintenance log, Model performance, About). Alerts and work orders are saved in `results/deployment/` |
+| `run_app.bat` | Starts the monitoring application at http://localhost:8501 (Live monitor, Check one machine, Batch prediction, Maintenance log, Model performance, Real-machine validation, About). Alerts and work orders are saved in `results/deployment/` |
 | `run_tests.bat` | Runs the 13 automated tests |
 
 The first run creates a Python environment in `%USERPROFILE%\fyp_live_venv` (needs Python 3 and internet once).
@@ -72,7 +72,7 @@ Results: `results/realdata/` and `results/figures/fig12_realdata_timeline.png`.
 | `fyp_pdm/realdata_metropt.py`, `realdata_figures.py` | FYP2: real-machine validation on MetroPT-3 |
 | `fyp_pdm/robustness.py` | FYP2: 20-split comparison of five models with Friedman and Wilcoxon tests |
 | `fyp_pdm/live_train.py` | FYP2: live, step-by-step training on the laptop; writes the deployment model |
-| `app/streamlit_app.py` | The application (live monitor, check one machine, batch prediction, maintenance log, model performance, about) |
+| `app/streamlit_app.py` | The application (live monitor, check one machine, batch prediction, maintenance log, model performance, real-machine validation, about) |
 | `tests/test_project.py` | Unit tests |
 | `docs/VIVA_PREP.md` | Questions you must be able to answer at the proposal defence |
 | `results/` | Generated tables, figures, logs, model |
@@ -87,12 +87,16 @@ Results: `results/realdata/` and `results/figures/fig12_realdata_timeline.png`.
   SVM 0.616, KNN 0.551, logistic regression 0.506, k-means 0.226, Isolation Forest 0.144.
 - Recall by failure type: power 98.9 %, overstrain 98.9 %, heat 92.4 %, tool wear 2.2 % (random by design).
 - Replay: 2,000 records, 60 CRITICAL (58 real failures) + 8 WARNING, identical to offline, median 18 ms per record.
+- 20 splits (FYP2): modified RF F1 0.884 +- 0.033, better than standard RF (0.708), tuned RF on raw inputs (0.756),
+  tuned XGBoost (0.831) and tuned HistGB (0.852) with the same inputs (Wilcoxon p < 0.001).
+- MetroPT-3 real data (FYP2, leave-one-failure-out): tuned RF on raw inputs detected 4 of 4 air leaks at 0.52 false
+  alarms per week; the engineered inputs did not help on this machine (modified RF 3 of 4, 1.75 per week).
 
 ## Read this before you submit
 
 1. The proposal is a starting point. You must understand every part and be able to explain it in your own words.
 2. Check your university's rule on AI assistance and declare it if required.
-3. The data are synthetic. Do not claim the system works on real machines.
+3. AI4I 2020 is synthetic. The MetroPT-3 test has only four real failures, so report its results with that limit.
 4. Open the five papers and confirm each sentence you cite. See `docs/VIVA_PREP.md`.
 5. The stop command and work orders are simulated. No real equipment is controlled.
 
