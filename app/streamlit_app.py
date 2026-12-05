@@ -169,7 +169,8 @@ def render(show_actual: bool):
 
 st.title("⚙️ Machine Failure Prediction")
 st.caption("Modified Random Forest for Automated Predictive Maintenance · FYP, Faculty of Electrical Engineering, UTM")
-tabs = st.tabs(["Live monitor", "Check one machine", "Batch prediction", "Maintenance log", "Model performance", "About"])
+tabs = st.tabs(["Live monitor", "Check one machine", "Batch prediction", "Maintenance log", "Model performance",
+                "Real-machine validation", "About"])
 
 # ---------------------------------------------------------------- live monitor
 with tabs[0]:
@@ -311,8 +312,41 @@ with tabs[4]:
     for i, (f, cap) in enumerate([x for x in figs if (FIG / x[0]).exists()]):
         cols[i % 2].image(str(FIG / f), caption=cap)
 
-# ---------------------------------------------------------------- about
+# ---------------------------------------------------------------- real machine (MetroPT-3)
 with tabs[5]:
+    st.subheader("Real-machine validation: MetroPT-3 metro train air compressor")
+    st.write("The same three modifications were tested on real sensor data from the air production unit of a "
+             "Metro do Porto train (MetroPT-3, UCI dataset 791, Feb-Sep 2020, 1.5 million readings). The four "
+             "air-leak failures come from the operator's maintenance reports. Each failure is tested once, with the "
+             "model trained on the other three (leave-one-failure-out, chronological). The train's own low-pressure "
+             "alarm (LPS) is not an input, so the first model alarm can be compared with it.")
+    rd = ROOT / "results" / "realdata"
+    if (rd / "summary.csv").exists():
+        names = {"modified_rf": "Modified RF (proposed)", "histgb_fe": "HistGB + features",
+                 "rf_tuned_raw": "Tuned RF, raw inputs", "standard_rf": "Standard RF"}
+        r = pd.read_csv(rd / "summary.csv")
+        st.markdown("**Results over the four failures (10-minute windows)**")
+        st.dataframe(pd.DataFrame({"Model": r["model"].map(names),
+                                   "Failures detected (of 4)": r["detected"].astype(int),
+                                   "False alarms per week": r["false_alarms_per_week"].round(2),
+                                   "Window F1 (pooled)": r["pooled_f1"].round(3),
+                                   "Window precision": r["pooled_precision"].round(3),
+                                   "Window recall": r["pooled_recall"].round(3),
+                                   "PR-AUC (mean)": r["pr_auc_fold_mean"].round(3)}), hide_index=True)
+        ev = pd.read_csv(rd / "events.csv")
+        pick = st.selectbox("Show the alarm timing of", list(names.values()), index=0)
+        key = {v: k for k, v in names.items()}[pick]
+        e = ev[ev["model"] == key][["failure", "detected", "first_alarm", "minutes_after_reported_start",
+                                    "first_lps", "minutes_before_lps", "false_alarm_episodes", "test_days"]]
+        st.dataframe(e, hide_index=True)
+    if (FIG / "fig12_realdata_timeline.png").exists():
+        st.image(str(FIG / "fig12_realdata_timeline.png"),
+                 caption="Failure probability around each reported failure (dashed lines: alarm thresholds)")
+    st.caption("Real data is much harder than AI4I 2020: the failure intervals are rounded to whole hours and only "
+               "four failures exist, so these results vary a lot between failures.")
+
+# ---------------------------------------------------------------- about
+with tabs[6]:
     st.subheader("About this system")
     st.markdown(f"""
 **Model:** {engine.config_name}: a Random Forest modified at three stages: three engineered physical

@@ -50,6 +50,10 @@ def build_windows(csv=RAW_CSV) -> pd.DataFrame:
     df["gap_panel_res"] = df["TP3"] - df["Reservoirs"]
     df["gap_comp_panel"] = (df["TP2"] - df["TP3"]).where(df["loaded"] == 1)
     df["current_x_pressure"] = df["Motor_current"] * df["TP2"]
+    # air-leak physics: the compressor keeps loading although the system is already pressurised,
+    # and it rarely reaches the cut-out pressure, so it seldom goes to the offloaded (about 4 A) state
+    df["loaded_high_p"] = ((df["loaded"] == 1) & (df["TP3"] > 8.5)).astype(float)
+    df["offloaded"] = df["Motor_current"].between(2.0, 5.5).astype(float)
     g = df.resample(WINDOW)
     raw = g[ANALOG].agg(["mean", "std", "min", "max"])
     raw.columns = [f"{a}_{b}" for a, b in raw.columns]
@@ -62,15 +66,19 @@ def build_windows(csv=RAW_CSV) -> pd.DataFrame:
         "gap_compressor_panel": g["gap_comp_panel"].mean(),
         "current_x_pressure": g["current_x_pressure"].mean(),
         "oil_temp_rise": g["Oil_temperature"].max() - g["Oil_temperature"].min(),
+        "loaded_at_high_pressure": g["loaded_high_p"].mean(),
+        "offloaded_fraction": g["offloaded"].mean(),
+        "panel_pressure_change": g["TP3"].last() - g["TP3"].first(),
     })
     w = raw.join(fe)
     w["n_samples"] = g["TP3"].count()
     w["lps_any"] = g["LPS"].max()                               # kept for evaluation only, never an input
     w = w[w["n_samples"] >= 30].copy()                          # at least half of the 60 samples
-    for c in ["duty_loaded", "decay_rate_unloaded", "load_starts", "Oil_temperature_mean"]:   # causal 1-hour trends
-        w[f"{c}_1h"] = w[c].rolling("60min", min_periods=1).mean()
+    for c in ["duty_loaded", "decay_rate_unloaded", "load_starts", "loaded_at_high_pressure", "offloaded_fraction"]:
+        w[f"{c}_1h"] = w[c].rolling("60min", min_periods=1).mean()           # causal (past-only) trends
+        w[f"{c}_3h"] = w[c].rolling("180min", min_periods=1).mean()
     w["duty_change_1h"] = w["duty_loaded"] - w["duty_loaded_1h"]
-    w = w.fillna({"gap_compressor_panel": 0.0, "decay_rate_unloaded": 0.0, "decay_rate_unloaded_1h": 0.0})
+    w = w.fillna({"gap_compressor_panel": 0.0, "decay_rate_unloaded": 0.0})
     w = w.fillna(0.0)
     mid = w.index + pd.Timedelta(WINDOW) / 2
     w["failure"] = 0
@@ -88,9 +96,11 @@ def build_windows(csv=RAW_CSV) -> pd.DataFrame:
 def columns(w):
     raw = [c for c in w.columns if any(c.startswith(a + "_") for a in ANALOG) and not c.endswith("_1h")] + \
           [f"{d}_mean" for d in DIGITAL]
-    eng = ["duty_loaded", "load_starts", "decay_rate_unloaded", "gap_panel_reservoir", "gap_compressor_panel",
-           "current_x_pressure", "oil_temp_rise", "duty_loaded_1h", "decay_rate_unloaded_1h", "load_starts_1h",
-           "Oil_temperature_mean_1h", "duty_change_1h"]
+    base = ["duty_loaded", "load_starts", "decay_rate_unloaded", "gap_panel_reservoir", "gap_compressor_panel",
+            "current_x_pressure", "oil_temp_rise", "loaded_at_high_pressure", "offloaded_fraction", "panel_pressure_change"]
+    trend = [f"{c}_{h}" for c in ["duty_loaded", "decay_rate_unloaded", "load_starts", "loaded_at_high_pressure",
+                                  "offloaded_fraction"] for h in ("1h", "3h")]
+    eng = base + trend + ["duty_change_1h"]
     return raw, raw + eng
 
 
@@ -175,8 +185,7 @@ def run():
             rows.append({"fold": k + 1, "model": name, "threshold": thr, "seconds": round(time.perf_counter() - t1, 1),
                          "params": json.dumps(params, default=str), **met})
             events.append({"fold": k + 1, "model": name, **ev})
-            if name in ("standard_rf", "modified_rf"):
-                preds.append(pd.DataFrame({"time": test.index, "model": name, "p": p, "threshold": thr,
+            preds.append(pd.DataFrame({"time": test.index, "model": name, "p": p, "threshold": thr,
                                            "failure": yte, "lps": test["lps_any"].to_numpy()}))
             print(f"fold {k + 1} {name:<13} F1 {met['f1']:.3f} P {met['precision']:.3f} R {met['recall']:.3f} "
                   f"PR-AUC {met['pr_auc']:.3f} | first alarm {ev['minutes_after_reported_start']} min after start, "

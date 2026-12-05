@@ -6,6 +6,8 @@ Forest (feature engineering + grid-search tuning + decision threshold chosen on 
 it inside an automated alert-and-work-order application. Everything is free and runs on a normal
 laptop or Google Colab. No hardware is needed.
 
+**Online app:** https://fyp-machine-failure-prediction.streamlit.app  ·  **Code:** this repository
+
 ## Quick start
 
 ```bash
@@ -40,6 +42,15 @@ The first run creates a Python environment in `%USERPROFILE%\fyp_live_venv` (nee
 
 FYP2 robustness study (20 splits x 5 models, Wilcoxon tests): `python -m fyp_pdm.robustness --budget=125` (repeat until done), then `python -m fyp_pdm.robustness --summary`.
 
+
+## Real-machine validation (FYP2): MetroPT-3
+
+`python -m fyp_pdm.realdata_metropt` tests the same modifications on MetroPT-3 (real air-compressor data from a
+Metro do Porto train, UCI dataset 791, doi 10.24432/C5VW3R, CC BY 4.0). Download the CSV from UCI into
+`data/metropt3/` first (it is 218 MB, so it is not stored in this repository). Evaluation is leave-one-failure-out
+over the four air-leak failures in the maintenance reports; the train's own LPS alarm is not an input.
+Results: `results/realdata/` and `results/figures/fig12_realdata_timeline.png`.
+
 ## Folder map
 
 | Path | What it is |
@@ -58,6 +69,7 @@ FYP2 robustness study (20 splits x 5 models, Wilcoxon tests): `python -m fyp_pdm
 | `fyp_pdm/proposal_figures.py` | All figures used in the FYP1 proposal |
 | `fyp_pdm/figures.py`, `fyp_pdm/experiments.py` | Earlier feature study (kept for reference; not needed for the proposal) |
 | `fyp_pdm/replicate_p1.py` | Own re-implementation of the protocol of Su and Tseng [1] |
+| `fyp_pdm/realdata_metropt.py`, `realdata_figures.py` | FYP2: real-machine validation on MetroPT-3 |
 | `fyp_pdm/robustness.py` | FYP2: 20-split comparison of five models with Friedman and Wilcoxon tests |
 | `fyp_pdm/live_train.py` | FYP2: live, step-by-step training on the laptop; writes the deployment model |
 | `app/streamlit_app.py` | The application (live monitor, check one machine, batch prediction, maintenance log, model performance, about) |

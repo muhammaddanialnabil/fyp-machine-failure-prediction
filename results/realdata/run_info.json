@@ -1,0 +1,9 @@
+{
+  "windows": 25256,
+  "window": "10min",
+  "failure_windows": 496,
+  "positive_rate": 0.019638897687678177,
+  "raw_inputs": 35,
+  "engineered_inputs": 21,
+  "minutes": 15.726643774966666
+}
