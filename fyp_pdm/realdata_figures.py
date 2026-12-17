@@ -12,8 +12,8 @@ from .realdata_metropt import FAILURES
 
 OUT = RESULTS_DIR / "realdata"
 FIG = RESULTS_DIR / "figures"
-STYLE = {"standard_rf": ("Standard RF", "#9aa5b1", 1.2), "rf_tuned_raw": ("Tuned RF (raw)", "#2a78d6", 1.4),
-         "modified_rf": ("Modified RF", "#e8602c", 1.6)}
+STYLE = {"standard_rf": ("Standard RF", "#9aa5b1", 1.2), "rf_tuned_raw": ("Tuned RF, raw inputs", "#2a78d6", 1.4),
+         "modified_rf": ("Tuned RF, engineered inputs", "#e8602c", 1.6)}
 
 
 def main():
@@ -44,8 +44,8 @@ def main():
     fig.legend(h, l, loc="lower center", ncol=5, fontsize=7, frameon=False)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     FIG.mkdir(parents=True, exist_ok=True)
-    fig.savefig(FIG / "fig12_realdata_timeline.png")
-    print("saved", FIG / "fig12_realdata_timeline.png")
+    fig.savefig(FIG / "fig12_realdata_timeline_tuned.png")
+    print("saved", FIG / "fig12_realdata_timeline_tuned.png")
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Machine Failure Prediction Using a Modified Random Forest - deployed monitoring application (FYP2).
+"""Machine Failure Prediction Using a Tuned Random Forest - deployed monitoring application (FYP2).
 
 Run from the project folder:   streamlit run app/streamlit_app.py      (Windows: double-click run_app.bat)
 
@@ -34,7 +34,7 @@ FIG = ROOT / "results" / "figures"
 SIM_START = datetime(2026, 1, 1)
 INPUT_COLS = ["Type", *SENSOR_COLUMNS]
 
-st.set_page_config(page_title="Machine Failure Prediction - Modified Random Forest", page_icon="⚙️", layout="wide")
+st.set_page_config(page_title="Machine Failure Prediction - Tuned Random Forest", page_icon="⚙️", layout="wide")
 
 
 def pick_model() -> Path | None:
@@ -168,7 +168,7 @@ def render(show_actual: bool):
 
 
 st.title("⚙️ Machine Failure Prediction")
-st.caption("Modified Random Forest for Automated Predictive Maintenance · FYP, Faculty of Electrical Engineering, UTM")
+st.caption("Tuned Random Forest for Automated Predictive Maintenance · FYP, Faculty of Electrical Engineering, UTM")
 tabs = st.tabs(["Live monitor", "Check one machine", "Batch prediction", "Maintenance log", "Model performance",
                 "Real-machine validation", "About"])
 
@@ -294,11 +294,24 @@ with tabs[4]:
         m[2].metric("Recall", f"{h['recall']:.3f}")
         m[3].metric("PR-AUC", f"{h['pr_auc']:.3f}")
         st.caption(f"Main test split (2,000 records): {h['tp']} of {h['tp'] + h['fn']} failures caught, {h['fp']} false alarms.")
+    frob = ROOT / "results" / "fair_robust" / "robust_summary.csv"
     rob = ROOT / "results" / "robustness" / "summary.csv"
-    if rob.exists():
-        st.markdown("**Robustness: 20 random splits, five models (mean ± SD)**")
+    if frob.exists():
+        st.markdown("**Robustness: the same 20 stratified splits, equal tuning budget (mean ± SD)**")
+        r = pd.read_csv(frob)
+        names = {"Random Forest": "Tuned Random Forest, 9 inputs (deployed method)", "Decision tree": "Tuned decision tree, 9 inputs",
+                 "Gradient boosting": "Tuned gradient boosting, 9 inputs", "Standard RF": "Standard RF (defaults, 6 raw inputs)"}
+        show = pd.DataFrame({"Model": r["method"].map(names),
+                             "F1": [f"{a:.3f} ± {b:.3f}" for a, b in zip(r.f1_mean, r.f1_std)],
+                             "Precision": r.precision_mean.round(3), "Recall": r.recall_mean.round(3),
+                             "PR-AUC": r.pr_auc_mean.round(3), "False alarms (20 test sets)": r.fp_total.astype(int)})
+        st.dataframe(show, hide_index=True)
+        st.caption("Every tuned model had the same 36-setting grid, 5-fold cross-validation scored by PR-AUC and a "
+                   "threshold chosen on validation data. The test set of each split was used once.")
+    elif rob.exists():
+        st.markdown("**Robustness: 20 random splits (mean ± SD)**")
         r = pd.read_csv(rob)
-        names = {"modified_rf": "Modified RF (proposed)", "histgb_fe": "HistGB + features", "xgboost_fe": "XGBoost + features",
+        names = {"modified_rf": "Tuned RF, engineered inputs", "histgb_fe": "HistGB + features", "xgboost_fe": "XGBoost + features",
                  "rf_tuned_raw": "Tuned RF, raw inputs", "standard_rf": "Standard RF"}
         show = pd.DataFrame({"Model": r["model"].map(names),
                              "F1": [f"{a:.3f} ± {b:.3f}" for a, b in zip(r.f1_mean, r.f1_std)],
@@ -307,23 +320,27 @@ with tabs[4]:
         st.dataframe(show, hide_index=True)
     figs = [("fig11_robustness_f1.png", "F1 over 20 splits"), ("p08_confusion_matrix.png", "Confusion matrix"),
             ("p09_recall_by_mode.png", "Recall by failure type"), ("p07_pr_curves.png", "Precision-recall curves"),
-            ("p10_importance.png", "Feature importance"), ("p06_modified_rf_steps.png", "Effect of each modification")]
+            ("p10_importance.png", "Feature importance"), ("p06_modified_rf_steps.png", "Effect of each tuning step")]
+    fair_fig = ROOT / "results" / "fair_robust" / "figures" / "robust_f1_20splits.png"
+    paths = [(FIG / f, cap) for f, cap in figs if (FIG / f).exists()]
+    if fair_fig.exists():
+        paths = [(fair_fig, "F1 over 20 splits, equal tuning budget")] + [x for x in paths if x[0].name != "fig11_robustness_f1.png"]
     cols = st.columns(2)
-    for i, (f, cap) in enumerate([x for x in figs if (FIG / x[0]).exists()]):
-        cols[i % 2].image(str(FIG / f), caption=cap)
+    for i, (f, cap) in enumerate(paths):
+        cols[i % 2].image(str(f), caption=cap)
 
 # ---------------------------------------------------------------- real machine (MetroPT-3)
 with tabs[5]:
     st.subheader("Real-machine validation: MetroPT-3 metro train air compressor")
-    st.write("The same three modifications were tested on real sensor data from the air production unit of a "
+    st.write("The same three tuning steps were tested on real sensor data from the air production unit of a "
              "Metro do Porto train (MetroPT-3, UCI dataset 791, Feb-Sep 2020, 1.5 million readings). The four "
              "air-leak failures come from the operator's maintenance reports. Each failure is tested once, with the "
              "model trained on the other three (leave-one-failure-out, chronological). The train's own low-pressure "
              "alarm (LPS) is not an input, so the first model alarm can be compared with it.")
     rd = ROOT / "results" / "realdata"
     if (rd / "summary.csv").exists():
-        names = {"modified_rf": "Modified RF (proposed)", "histgb_fe": "HistGB + features",
-                 "rf_tuned_raw": "Tuned RF, raw inputs", "standard_rf": "Standard RF"}
+        names = {"rf_tuned_raw": "Tuned RF, raw inputs", "modified_rf": "Tuned RF, engineered inputs",
+                 "histgb_fe": "HistGB, engineered inputs", "standard_rf": "Standard RF"}
         r = pd.read_csv(rd / "summary.csv")
         st.markdown("**Results over the four failures (10-minute windows)**")
         st.dataframe(pd.DataFrame({"Model": r["model"].map(names),
@@ -339,8 +356,11 @@ with tabs[5]:
         e = ev[ev["model"] == key][["failure", "detected", "first_alarm", "minutes_after_reported_start",
                                     "first_lps", "minutes_before_lps", "false_alarm_episodes", "test_days"]]
         st.dataframe(e, hide_index=True)
-    if (FIG / "fig12_realdata_timeline.png").exists():
-        st.image(str(FIG / "fig12_realdata_timeline.png"),
+    tl = FIG / "fig12_realdata_timeline_tuned.png"
+    if not tl.exists():
+        tl = FIG / "fig12_realdata_timeline.png"
+    if tl.exists():
+        st.image(str(tl),
                  caption="Failure probability around each reported failure (dashed lines: alarm thresholds)")
     st.caption("Real data is much harder than AI4I 2020: the failure intervals are rounded to whole hours and only "
                "four failures exist, so these results vary a lot between failures.")
@@ -349,7 +369,7 @@ with tabs[5]:
 with tabs[6]:
     st.subheader("About this system")
     st.markdown(f"""
-**Model:** {engine.config_name}: a Random Forest modified at three stages: three engineered physical
+**Model:** {engine.config_name}: a standard Random Forest tuned in three steps (the algorithm itself is unchanged): three engineered physical
 inputs (power, temperature difference, tool strain), grid-search tuning scored by PR-AUC, and an alarm
 threshold chosen on validation data. Trained on 6,000 records of the synthetic AI4I 2020 dataset.
 
