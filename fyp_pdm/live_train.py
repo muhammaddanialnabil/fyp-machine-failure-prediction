@@ -82,7 +82,7 @@ def main():
 
     OUT.mkdir(parents=True, exist_ok=True)
     bundle = {"model": model, "features": FE, "threshold": thr, "warn_fraction": WARN_FRACTION,
-              "config_name": "Modified Random Forest", "params": search.best_params_, "split_seed": SEED,
+              "config_name": "Tuned Random Forest", "params": search.best_params_, "split_seed": SEED,
               "test_udi": df.loc[te, "UDI"].tolist(), "sklearn_version": sklearn.__version__,
               "trained_on": platform.node(), "trained_at": datetime.now().isoformat(timespec="seconds")}
     joblib.dump(bundle, OUT / "live_model.joblib")

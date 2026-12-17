@@ -1,7 +1,7 @@
-# FYP: Machine Failure Prediction Using a Modified Random Forest for Automated Predictive Maintenance
+# FYP: Machine Failure Prediction Using a Tuned Random Forest for Automated Predictive Maintenance
 
 Software-only project on the public AI4I 2020 dataset (10,000 machine records, 339 failures).
-It cleans and analyses the data, compares ten machine-learning methods, builds a modified Random
+It cleans and analyses the data, compares ten machine-learning methods, builds a tuned Random
 Forest (feature engineering + grid-search tuning + decision threshold chosen on validation), and runs
 it inside an automated alert-and-work-order application. Everything is free and runs on a normal
 laptop or Google Colab. No hardware is needed.
@@ -16,7 +16,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 python -m fyp_pdm.cleaning            # 10 cleaning checks -> data/ai4i2020_clean.csv, results/cleaning/
-python -m fyp_pdm.compare_algorithms  # ~10 min: 10 methods + modified RF steps M0-M3 + hybrids -> results/tables/
+python -m fyp_pdm.compare_algorithms  # ~10 min: 10 methods + tuned RF steps M0-M3 + hybrids -> results/tables/
 python -m fyp_pdm.train_modified_rf   # ~10 min: FINAL MODEL, 5 splits -> results/model/final_model.joblib
 python -m fyp_pdm.replay              # replay 2,000 test records through the alert engine -> results/replay/
 python -m fyp_pdm.proposal_figures    # all proposal figures -> results/figures/
@@ -34,18 +34,19 @@ your machine; it rebuilds `results/model/final_model.joblib`.
 
 | Double-click | What it does |
 | --- | --- |
-| `run_training_live.bat` | Trains the modified Random Forest live on this laptop (~45 s), prints every step and all 120 grid-search fits, saves `results/model/deploy_model.joblib` |
+| `run_training_live.bat` | Trains the tuned Random Forest live on this laptop (~45 s), prints every step and all 120 grid-search fits, saves `results/model/deploy_model.joblib` |
 | `run_app.bat` | Starts the monitoring application at http://localhost:8501 (Live monitor, Check one machine, Batch prediction, Maintenance log, Model performance, Real-machine validation, About). Alerts and work orders are saved in `results/deployment/` |
 | `run_tests.bat` | Runs the 13 automated tests |
 
 The first run creates a Python environment in `%USERPROFILE%\fyp_live_venv` (needs Python 3 and internet once).
 
 FYP2 robustness study (20 splits x 5 models, Wilcoxon tests): `python -m fyp_pdm.robustness --budget=125` (repeat until done), then `python -m fyp_pdm.robustness --summary`.
+Fair 20-split robustness used in the FYP2 report: `python -m fyp_pdm.fair_robustness` then `python -m fyp_pdm.fair_robust_figures`.
 
 
 ## Real-machine validation (FYP2): MetroPT-3
 
-`python -m fyp_pdm.realdata_metropt` tests the same modifications on MetroPT-3 (real air-compressor data from a
+`python -m fyp_pdm.realdata_metropt` tests the same tuning steps on MetroPT-3 (real air-compressor data from a
 Metro do Porto train, UCI dataset 791, doi 10.24432/C5VW3R, CC BY 4.0). Download the CSV from UCI into
 `data/metropt3/` first (it is 218 MB, so it is not stored in this repository). Evaluation is leave-one-failure-out
 over the four air-leak failures in the maintenance reports; the train's own LPS alarm is not an input.
@@ -62,8 +63,8 @@ Results: `results/realdata/` and `results/figures/fig12_realdata_timeline.png`.
 | `fyp_pdm/cleaning.py` | Data cleaning (10 checks) and the cleaning log |
 | `fyp_pdm/features.py` | Engineered features (power, temperature difference, strain) + the leakage guard |
 | `fyp_pdm/evaluate.py` | Metrics, threshold choice, bootstrap intervals, recall by failure mode |
-| `fyp_pdm/compare_algorithms.py` | Evidence for the method: 10 methods, modified RF steps, hybrids |
-| `fyp_pdm/train_modified_rf.py` | The final modified Random Forest, 5 splits, saved model |
+| `fyp_pdm/compare_algorithms.py` | Evidence for the method: 10 methods, tuned RF steps, hybrids |
+| `fyp_pdm/train_modified_rf.py` | The final tuned Random Forest, 5 splits, saved model |
 | `fyp_pdm/monitor.py` | Alert engine: input checks, NORMAL / WARNING / CRITICAL, work orders |
 | `fyp_pdm/replay.py` | Simulated data stream + equality, quality and speed checks |
 | `fyp_pdm/proposal_figures.py` | All figures used in the FYP1 proposal |
@@ -71,6 +72,9 @@ Results: `results/realdata/` and `results/figures/fig12_realdata_timeline.png`.
 | `fyp_pdm/replicate_p1.py` | Own re-implementation of the protocol of Su and Tseng [1] |
 | `fyp_pdm/realdata_metropt.py`, `realdata_figures.py` | FYP2: real-machine validation on MetroPT-3 |
 | `fyp_pdm/robustness.py` | FYP2: 20-split comparison of five models with Friedman and Wilcoxon tests |
+| `fyp_pdm/imbalance_study.py`, `imbalance_figures.py`, `wireframe.py` | FYP1 corrections: no balancing vs 50:50 undersampling vs 50:50 SMOTE for every model (run all with `RUN_IMBALANCE_STUDY.bat`), and the app wireframe |
+| `fyp_pdm/fair_comparison.py`, `fair_figures.py` | Fair comparison of 10 methods: same splits, inputs, 36-setting grid, 5-fold CV by PR-AUC and threshold rule for every model |
+| `fyp_pdm/fair_robustness.py`, `fair_robust_figures.py` | FYP2: the same fair rules over 20 splits for RF, decision tree, gradient boosting and standard RF (results in `results/fair_robust/`) |
 | `fyp_pdm/live_train.py` | FYP2: live, step-by-step training on the laptop; writes the deployment model |
 | `app/streamlit_app.py` | The application (live monitor, check one machine, batch prediction, maintenance log, model performance, real-machine validation, about) |
 | `tests/test_project.py` | Unit tests |
@@ -80,17 +84,17 @@ Results: `results/realdata/` and `results/figures/fig12_realdata_timeline.png`.
 ## Results at a glance (mean +- SD over 5 test splits; seed 42 in brackets)
 
 - Standard Random Forest: F1 0.688 +- 0.076 (0.661).
-- Modified Random Forest: F1 0.880 +- 0.019 (0.906); precision 0.976 (0.967); recall 0.803 (0.853).
+- Tuned Random Forest: F1 0.880 +- 0.019 (0.906); precision 0.976 (0.967); recall 0.803 (0.853).
 - Each step: feature engineering +0.180, tuning +0.007, threshold +0.005. Hybrids (SMOTE + RF 0.744,
   k-means + RF 0.868) and class weights (0.814) do not beat it.
 - Algorithm comparison (raw inputs): RF 0.729, gradient boosting 0.724, neural network 0.698,
   SVM 0.616, KNN 0.551, logistic regression 0.506, k-means 0.226, Isolation Forest 0.144.
 - Recall by failure type: power 98.9 %, overstrain 98.9 %, heat 92.4 %, tool wear 2.2 % (random by design).
 - Replay: 2,000 records, 60 CRITICAL (58 real failures) + 8 WARNING, identical to offline, median 18 ms per record.
-- 20 splits (FYP2): modified RF F1 0.884 +- 0.033, better than standard RF (0.708), tuned RF on raw inputs (0.756),
+- 20 splits (FYP2): tuned RF with engineered inputs F1 0.884 +- 0.033, better than standard RF (0.708), tuned RF on raw inputs (0.756),
   tuned XGBoost (0.831) and tuned HistGB (0.852) with the same inputs (Wilcoxon p < 0.001).
 - MetroPT-3 real data (FYP2, leave-one-failure-out): tuned RF on raw inputs detected 4 of 4 air leaks at 0.52 false
-  alarms per week; the engineered inputs did not help on this machine (modified RF 3 of 4, 1.75 per week).
+  alarms per week; the engineered inputs did not help on this machine (tuned RF with engineered inputs 3 of 4, 1.75 per week).
 
 ## Read this before you submit
 

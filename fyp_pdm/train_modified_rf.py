@@ -96,7 +96,7 @@ def main():
                 "single_record_predict_ms": single_ms, "sklearn": sklearn.__version__}
     (tables / "modified_rf_headline.json").write_text(json.dumps(headline, indent=2, default=float), encoding="utf-8")
     joblib.dump({"model": model, "features": FE, "threshold": thr, "warn_fraction": WARN_FRACTION,
-                 "config_name": "Modified Random Forest", "params": k["params"], "split_seed": SEED,
+                 "config_name": "Tuned Random Forest", "params": k["params"], "split_seed": SEED,
                  "test_udi": df.loc[te, "UDI"].tolist(), "sklearn_version": sklearn.__version__},
                 RESULTS_DIR / "model" / "final_model.joblib")
     print(json.dumps({"seed42": {x: round(m42[x], 4) for x in ("precision", "recall", "f1", "pr_auc")},

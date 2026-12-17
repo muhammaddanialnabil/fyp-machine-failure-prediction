@@ -73,7 +73,7 @@ class AlertEngine:
         self.features = bundle["features"]
         self.threshold = float(bundle["threshold"])
         self.warn_fraction = float(bundle["warn_fraction"])
-        self.config_name = bundle["config_name"]
+        self.config_name = bundle["config_name"].replace("Modified", "Tuned")  # older saved models say "Modified"
         self.test_udi = list(bundle.get("test_udi", []))  # records used for the demo stream
         self.work_order_count = 0
 
