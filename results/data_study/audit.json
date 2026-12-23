@@ -1,0 +1,24 @@
+{
+  "rows": 10000,
+  "failures": 339,
+  "missing_values": 0,
+  "duplicate_input_rows": 0,
+  "rule_vs_flag_mismatches": {
+    "HDF": 0,
+    "PWF": 0,
+    "OSF": 0
+  },
+  "failures_explained_by_rules": 287,
+  "failures_not_explained_by_rules": 52,
+  "rule_false_alarms": 0,
+  "rule_precision": 1.0,
+  "rule_recall": 0.8466076696165191,
+  "rule_f1": 0.9169329073482428,
+  "contradicting_labels": 27,
+  "failures_without_mode": 9,
+  "rnf_without_failure_label": 18,
+  "wear_window_rows": 801,
+  "wear_window_failures": 123,
+  "twf_total": 46,
+  "twf_in_wear_window": 45
+}

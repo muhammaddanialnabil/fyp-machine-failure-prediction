@@ -1,6 +1,6 @@
-"""FINAL MODEL: the modified Random Forest of the title.   python -m fyp_pdm.train_modified_rf
+"""FINAL MODEL: the tuned Random Forest of the title.   python -m fyp_pdm.train_modified_rf
 
-Modified Random Forest = standard Random Forest + three modifications:
+Tuned Random Forest = standard Random Forest + three tuning steps:
   1. input stage    - feature engineering: power, temperature difference, tool strain
   2. training stage - hyper-parameter tuning: grid search, 5-fold stratified CV, scored by PR-AUC
   3. decision stage - threshold adjustment: the cut-off with the best F1 on the validation set
@@ -61,7 +61,7 @@ def main():
             pooled[k]["events"] += v["events"]; pooled[k]["caught"] += v["caught"]
         if seed == SEED:
             keep = dict(model=model, thr=thr, params=params, tr=tr, va=va, te=te, p_te=p_te, p_std=p_std)
-        print(f"  seed {seed}: modified RF F1 {m_mod['f1']:.3f} (threshold {thr:.2f}, {params}); standard RF F1 {m_std['f1']:.3f}")
+        print(f"  seed {seed}: tuned RF F1 {m_mod['f1']:.3f} (threshold {thr:.2f}, {params}); standard RF F1 {m_std['f1']:.3f}")
     for k in pooled:
         pooled[k]["recall"] = pooled[k]["caught"] / max(pooled[k]["events"], 1)
     ps = pd.DataFrame(per_seed); ps.to_csv(tables / "modified_rf_per_split.csv", index=False)
@@ -88,7 +88,7 @@ def main():
     summary = {c: [float(ps[c].mean()), float(ps[c].std())] for c in
                ["mod_precision", "mod_recall", "mod_f1", "mod_pr_auc", "mod_roc_auc", "mod_accuracy",
                 "std_precision", "std_recall", "std_f1", "std_pr_auc"]}
-    headline = {"model": "Modified Random Forest", "seed": SEED, "params": k["params"], "threshold": thr,
+    headline = {"model": "Tuned Random Forest", "seed": SEED, "params": k["params"], "threshold": thr,
                 "warn_threshold": WARN_FRACTION * thr, "test_seed42": m42,
                 "test_seed42_ci95": bootstrap_ci(y[te], k["p_te"], thr),
                 "standard_rf_seed42": metrics(y[te], k["p_std"], 0.5),

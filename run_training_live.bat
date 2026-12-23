@@ -1,5 +1,5 @@
 @echo off
-title FYP Live Training - Modified Random Forest
+title FYP Live Training - Tuned Random Forest
 cd /d "%~dp0"
 echo Setting up Python environment (first run only)...
 set PY=
