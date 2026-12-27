@@ -83,7 +83,7 @@ def fig_modified_steps():
     rows = [("M0 Standard RF (defaults, raw inputs, threshold 0.5)", "Standard Random Forest"),
             ("M1 + feature engineering", "+ feature engineering"),
             ("M2 + hyper-parameter tuning (grid search, 5-fold CV)", "+ hyper-parameter tuning"),
-            ("M3 + decision threshold tuned on validation = MODIFIED RF", "+ threshold = modified RF"),
+            ("M3 + decision threshold tuned on validation = MODIFIED RF", "+ threshold = tuned RF"),
             ("Alt: RF + class weights (balanced)", "Alternative: class weights"),
             ("Alt: hybrid SMOTE + RF", "Hybrid: SMOTE + RF"),
             ("Alt: hybrid k-means + RF (cluster distances as extra inputs)", "Hybrid: k-means + RF")]
@@ -98,8 +98,8 @@ def fig_modified_steps():
     ax.axhline(2.5, color=GRID, lw=1)
     ax.set_yticks(ys, [lab for _, lab in rows]); ax.set_xlim(0, 1.05); ax.xaxis.grid(True)
     ax.set_xlabel("Failure-class F1 on the test sets (mean ± SD, 5 splits)")
-    title(fig, "The three modifications lift F1 from 0.69 to 0.88; the hybrids do not beat it",
-          "Top four bars add one modification at a time. Bottom three are the alternatives tested.")
+    title(fig, "Three tuning steps lift F1 from 0.69 to 0.88, and no hybrid beats it",
+          "Top four bars add one tuning step at a time. Bottom three are the alternatives tested.")
     save(fig, "p06_modified_rf_steps.png")
 
 
@@ -107,7 +107,7 @@ def fig_pr(h):
     p = pd.read_csv(T / "modified_rf_test_predictions_seed42.csv"); y = p[TARGET].to_numpy()
     fig, ax = plt.subplots(figsize=(6.4, 4.6))
     fig.subplots_adjust(top=0.84, left=0.11, right=0.97, bottom=0.12)
-    for col, colr, lab in (("p_standard_rf", GRAY, "Standard Random Forest"), ("p_modified_rf", BLUE, "Modified Random Forest")):
+    for col, colr, lab in (("p_standard_rf", GRAY, "Standard Random Forest"), ("p_modified_rf", BLUE, "Tuned Random Forest")):
         pr, rc, _ = precision_recall_curve(y, p[col])
         ax.plot(rc, pr, color=colr, lw=2, label=f"{lab} (AP {average_precision_score(y, p[col]):.2f})")
     m = h["test_seed42"]
@@ -118,7 +118,7 @@ def fig_pr(h):
     ax.set_xlim(0, 1.01); ax.set_ylim(0, 1.03); ax.yaxis.grid(True)
     ax.set_xlabel("Recall (share of real failures caught)"); ax.set_ylabel("Precision (share of alerts that are real)")
     ax.legend(loc="lower left", bbox_to_anchor=(0, 0.08), frameon=False, fontsize=8.5)
-    title(fig, "The modified Random Forest keeps high precision to a higher recall",
+    title(fig, "The tuned Random Forest keeps high precision to a higher recall",
           "Test set of 2,000 records with 68 failures (main split). AP = average precision.")
     save(fig, "p07_pr_curves.png")
 
@@ -135,7 +135,7 @@ def fig_confusion(h):
             ax.text(j, i, f"{cm[i, j]:,}\n({frac[i, j]*100:.1f} % of row)", ha="center", va="center",
                     color="white" if frac[i, j] > 0.5 else INK, fontsize=10)
     ax.set_xticks([0, 1], ["Normal", "Failure alert"]); ax.set_yticks([0, 1], ["Normal", "Failure"])
-    ax.set_xlabel(f"Modified Random Forest output (threshold {h['threshold']:.2f})"); ax.set_ylabel("Actual")
+    ax.set_xlabel(f"Tuned Random Forest output (threshold {h['threshold']:.2f})"); ax.set_ylabel("Actual")
     ax.tick_params(length=0)
     for s_ in ax.spines.values():
         s_.set_visible(False)
@@ -158,8 +158,8 @@ def fig_modes(h):
     ax.set_yticks(ys, [labels[k] for k in order]); ax.set_xlim(0, 1.25); ax.xaxis.grid(True)
     ax.set_xticks([0, 0.25, 0.5, 0.75, 1.0], ["0", "25 %", "50 %", "75 %", "100 %"])
     ax.set_xlabel("Recall: share of failures of that type that raised an alert")
-    title(fig, "Power, overstrain and heat failures are caught; tool-wear failures are not",
-          "Modified Random Forest, events pooled over 5 test sets (a row can appear in more than one).")
+    title(fig, "Power, overstrain and heat failures are caught, tool-wear failures are not",
+          "Tuned Random Forest, events pooled over 5 test sets (a row can appear in more than one).")
     save(fig, "p09_recall_by_mode.png")
 
 
@@ -176,7 +176,7 @@ def fig_importance():
     ax.legend(handles=[Patch(color=BLUE, label="Engineered feature"), Patch(color=GRAY, label="Original sensor value")],
               loc="lower right", frameon=False)
     title(fig, "The engineered features are among the most useful inputs",
-          "Permutation importance of the modified Random Forest. Correlated inputs share credit.")
+          "Permutation importance of the tuned Random Forest. Correlated inputs share credit.")
     save(fig, "p10_importance.png")
 
 

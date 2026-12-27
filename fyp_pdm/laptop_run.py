@@ -236,7 +236,7 @@ def step_summarise():
     (TABLES / "modified_rf_headline.json").write_text(json.dumps(headline, indent=2, default=float), encoding="utf-8")
     (RESULTS_DIR / "model").mkdir(parents=True, exist_ok=True)
     joblib.dump({"model": model, "features": FE, "threshold": thr, "warn_fraction": WARN_FRACTION,
-                 "config_name": "Modified Random Forest", "params": params, "split_seed": SEED,
+                 "config_name": "Tuned Random Forest", "params": params, "split_seed": SEED,
                  "test_udi": df.loc[te, "UDI"].tolist(), "sklearn_version": sklearn.__version__},
                 RESULTS_DIR / "model" / "final_model.joblib")
     _log("summarise", "", time.perf_counter() - t0,

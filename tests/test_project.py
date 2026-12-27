@@ -133,3 +133,60 @@ def test_batch_scoring_matches_single_records(df):
         single = eng.process(sample.loc[i].to_dict(), create_work_order=False)
         assert abs(single["probability"] - out.loc[i, "probability"]) < 1e-12
         assert single["level"] == out.loc[i, "level"]
+
+
+def test_explanation_adds_up_to_the_probability(df):
+    from fyp_pdm.explain import contributions
+    eng = AlertEngine.load(MODEL)
+    for udi in (2, 78, 4139, 5335, 5400):
+        x = df.loc[df["UDI"] == udi, eng.features]
+        base, c = contributions(eng.model, x)
+        assert base + c.sum() == pytest.approx(eng.model.predict_proba(x)[0, 1], abs=1e-9)
+
+
+def test_tool_change_rule_orders_once_per_tool():
+    from fyp_pdm.monitor import ToolChangeRule
+    rule = ToolChangeRule(195)
+    assert [rule.check(w) for w in (190, 195, 200, 3, 100, 194, 199, 205)] == [
+        False, True, False, False, False, False, True, False]
+
+
+def test_tool_change_limit_prevents_every_recorded_wear_failure(df):
+    from fyp_pdm.config import TOOL_CHANGE_AT_MIN
+    from fyp_pdm.tool_wear_rule import study
+    t = study(df).set_index("limit_min")
+    assert t.loc[TOOL_CHANGE_AT_MIN, "twf_prevented"] == t.loc[TOOL_CHANGE_AT_MIN, "twf_total"] == 46
+
+
+def test_cost_threshold_moves_with_the_cost_of_a_missed_failure():
+    from fyp_pdm.cost_study import best_cost_threshold
+    y = np.array([0, 0, 0, 0, 1, 0, 1, 1]); p = np.array([0.05, 0.1, 0.2, 0.3, 0.35, 0.6, 0.8, 0.9])
+    assert 0.6 < best_cost_threshold(y, p, 0.5) < 0.8      # a miss is cheap: avoid the false alarm at 0.6
+    assert 0.3 < best_cost_threshold(y, p, 10) < 0.35      # a miss is expensive: catch the failure at 0.35
+
+
+def test_documented_rules_match_the_failure_flags(df):
+    from fyp_pdm.data_study import audit
+    a = audit(df)
+    assert set(a["rule_vs_flag_mismatches"].values()) == {0}
+    assert (a["failures_explained_by_rules"], a["rule_false_alarms"]) == (287, 0)
+
+
+@pytest.mark.skipif(not MODEL.exists(), reason="model not trained")
+def test_saved_model_reproduces_the_report(df):
+    eng = AlertEngine.load(MODEL); y = df[TARGET].to_numpy(); te = make_split(y, 42)[2]
+    assert sorted(df.loc[te, "UDI"]) == sorted(eng.test_udi)
+    m = metrics(y[te], eng.model.predict_proba(df.loc[te, eng.features])[:, 1], eng.threshold)
+    assert (m["tp"], m["fn"], m["fp"]) == (58, 10, 2)
+
+
+def test_app_streams_records_and_opens_orders(monkeypatch):
+    pytest.importorskip("streamlit")
+    from streamlit.testing.v1 import AppTest
+    monkeypatch.setenv("FYP_PRIVATE_LOG", "1")             # never touch a saved work-order log
+    at = AppTest.from_file(str(RESULTS_DIR.parent / "app" / "streamlit_app.py"), default_timeout=120)
+    at.run()
+    assert not at.exception and len(at.tabs) == 8
+    next(b for b in at.button if b.label == "Process next batch").click().run()
+    assert not at.exception
+    assert next(m for m in at.metric if m.label == "Records of 2,000").value == "50"

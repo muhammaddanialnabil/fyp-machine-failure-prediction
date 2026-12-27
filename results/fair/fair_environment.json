@@ -1,0 +1,21 @@
+{
+  "python": "3.13.18",
+  "sklearn": "1.9.1",
+  "numpy": "2.5.3",
+  "pandas": "3.0.5",
+  "scipy": "1.18.1",
+  "platform": "Linux-6.18.44-fc-v2771-x86_64-with-glibc2.39",
+  "cpu_cores": 4,
+  "seeds": [
+    42,
+    1,
+    2,
+    3,
+    4
+  ],
+  "total_seconds": 2171.806199972,
+  "cv": "5-fold stratified, shuffled with the split seed",
+  "scoring": "average_precision (PR-AUC)",
+  "threshold_rule": "best F1 on validation",
+  "split": "6000/2000/2000 stratified"
+}

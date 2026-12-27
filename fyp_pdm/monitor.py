@@ -5,6 +5,10 @@ Alert levels (t = the decision threshold chosen on the validation set):
     0.5 * t <= p < t    WARNING   -> schedule an inspection
     p >= t              CRITICAL  -> simulated STOP command + a maintenance work order
 A record with missing / impossible values is not scored: it is marked INVALID_INPUT.
+
+Separate from the model, a planned tool-change rule opens one TC order per tool when its wear reaches
+TOOL_CHANGE_AT_MIN. It covers tool-wear failures, which happen at a random time and cannot be predicted
+(see tool_wear_rule.py). It never changes the alert level.
 """
 import math
 from typing import Mapping
@@ -13,7 +17,7 @@ import joblib
 import pandas as pd
 
 from .config import (LOW_DELTA_T_K, LOW_SPEED_RPM, POWER_MAX_W, POWER_MIN_W, SENSOR_COLUMNS,
-                     STRAIN_LIMIT_MINNM, TOOL_WEAR_WINDOW_START_MIN)
+                     STRAIN_LIMIT_MINNM, TOOL_CHANGE_AT_MIN, TOOL_WEAR_WINDOW_START_MIN)
 from .features import DELTA_T, POWER, STRAIN, TYPE_MAP, add_features
 
 ACTIONS = {
@@ -21,6 +25,15 @@ ACTIONS = {
     "WARNING": "SCHEDULE_INSPECTION",
     "CRITICAL": "STOP_COMMAND_SENT (simulated) + WORK_ORDER_CREATED",
     "INVALID_INPUT": "RECORD_REJECTED",
+}
+
+
+# What the technician should do for each documented limit (shown with the alert, not a model input).
+ADVICE = {
+    "POWER_OUT_OF_RANGE": "Bring torque x speed back between 3,500 W and 9,000 W, then check the drive and the cutting load.",
+    "LOW_COOLING_AT_LOW_SPEED": "Raise the speed above 1,380 rpm or improve cooling until process minus air temperature is at least 8.6 K.",
+    "OVERSTRAIN": "Change the worn tool or reduce the torque: tool wear x torque is above the limit of this product type.",
+    "TOOL_WEAR_IN_REPLACEMENT_WINDOW": "Change the tool now: failures from wear start at 200 min.",
 }
 
 
@@ -66,6 +79,22 @@ def limit_flags(record: Mapping) -> list[str]:
     return flags
 
 
+class ToolChangeRule:
+    """Opens one planned tool-change order per tool. A drop in wear means the tool was changed."""
+
+    def __init__(self, limit_min: float = TOOL_CHANGE_AT_MIN):
+        self.limit_min, self.last_wear, self.ordered = limit_min, None, False
+
+    def check(self, wear_min: float) -> bool:
+        if self.last_wear is not None and wear_min < self.last_wear:
+            self.ordered = False
+        self.last_wear = wear_min
+        if wear_min >= self.limit_min and not self.ordered:
+            self.ordered = True
+            return True
+        return False
+
+
 class AlertEngine:
     def __init__(self, bundle: dict):
         self.model = bundle["model"]
@@ -73,7 +102,7 @@ class AlertEngine:
         self.features = bundle["features"]
         self.threshold = float(bundle["threshold"])
         self.warn_fraction = float(bundle["warn_fraction"])
-        self.config_name = bundle["config_name"]
+        self.config_name = bundle["config_name"].replace("Modified", "Tuned")  # older saved models say "Modified"
         self.test_udi = list(bundle.get("test_udi", []))  # records used for the demo stream
         self.work_order_count = 0
 

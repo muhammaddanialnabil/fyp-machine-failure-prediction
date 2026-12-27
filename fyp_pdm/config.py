@@ -39,3 +39,5 @@ LOW_DELTA_T_K = 8.6
 LOW_SPEED_RPM = 1380.0
 STRAIN_LIMIT_MINNM = {"L": 11000.0, "M": 12000.0, "H": 13000.0}
 TOOL_WEAR_WINDOW_START_MIN = 200.0
+# Planned tool change: one process step (at most 5 min of wear) before the replacement window opens.
+TOOL_CHANGE_AT_MIN = 195.0

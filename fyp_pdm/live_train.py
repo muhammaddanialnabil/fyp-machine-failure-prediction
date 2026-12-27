@@ -1,4 +1,4 @@
-"""Live training demo: trains the modified Random Forest on the main split (seed 42) step by step,
+"""Live training demo: trains the tuned Random Forest on the main split (seed 42) step by step,
 printing every stage so it can be watched on screen. Writes only to results/live_run/ (the report
 results are not touched).   python -m fyp_pdm.live_train
 """
@@ -32,7 +32,7 @@ def show(name, m):
 
 def main():
     t_all = time.perf_counter()
-    bar("FYP LIVE TRAINING - Modified Random Forest for machine failure prediction")
+    bar("FYP LIVE TRAINING - Tuned Random Forest for machine failure prediction")
     print(f"  Started {datetime.now():%Y-%m-%d %H:%M:%S} on {platform.node()} ({platform.system()}, "
           f"{platform.processor() or platform.machine()}), Python {platform.python_version()}, scikit-learn {sklearn.__version__}")
 
@@ -66,7 +66,7 @@ def main():
     search.fit(df.loc[tr, FE], y[tr])
     print(f"\n  Best settings: {search.best_params_}  (CV PR-AUC {search.best_score_:.3f}, {time.perf_counter() - t0:.0f} s)")
 
-    bar("STEP 6  Train final modified RF and tune the alarm threshold on validation")
+    bar("STEP 6  Train the final tuned RF and tune the alarm threshold on validation")
     model = RandomForestClassifier(random_state=42, n_jobs=-1, **search.best_params_).fit(df.loc[tr, FE], y[tr])
     p_va = model.predict_proba(df.loc[va, FE])[:, 1]
     for t in (0.3, 0.4, 0.5, 0.6, 0.7):
@@ -76,13 +76,13 @@ def main():
 
     bar("STEP 7  Final test on 2,000 unseen records")
     m_mod = metrics(y[te], model.predict_proba(df.loc[te, FE])[:, 1], thr)
-    show("standard RF", m_std); show("MODIFIED RF (proposed)", m_mod)
+    show("standard RF", m_std); show("TUNED RF (proposed)", m_mod)
     print(f"\n  Confusion matrix: TN {m_mod['tn']}  FP {m_mod['fp']}  FN {m_mod['fn']}  TP {m_mod['tp']}")
     print(f"  Report value (saved model, seed 42): F1 0.906, precision 0.967, recall 0.853")
 
     OUT.mkdir(parents=True, exist_ok=True)
     bundle = {"model": model, "features": FE, "threshold": thr, "warn_fraction": WARN_FRACTION,
-              "config_name": "Modified Random Forest", "params": search.best_params_, "split_seed": SEED,
+              "config_name": "Tuned Random Forest", "params": search.best_params_, "split_seed": SEED,
               "test_udi": df.loc[te, "UDI"].tolist(), "sklearn_version": sklearn.__version__,
               "trained_on": platform.node(), "trained_at": datetime.now().isoformat(timespec="seconds")}
     joblib.dump(bundle, OUT / "live_model.joblib")

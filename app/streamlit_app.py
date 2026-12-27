@@ -1,13 +1,13 @@
-"""Machine Failure Prediction Using a Modified Random Forest - deployed monitoring application (FYP2).
+"""Machine Failure Prediction Using a Tuned Random Forest - deployed monitoring application (FYP2).
 
 Run from the project folder:   streamlit run app/streamlit_app.py      (Windows: double-click run_app.bat)
 
-Tabs: Live monitor (simulated sensor stream with alerts and work orders), Check one machine,
-Batch prediction (upload a CSV of records), Maintenance log (open / close work orders),
-Model performance, Real-machine validation (MetroPT-3), About. Alerts and work orders are saved in results/deployment/ so they survive a
-restart. Nothing here controls real equipment: the STOP command and the work orders are simulated.
+On the laptop, alerts and work orders are saved in results/deployment/ and survive a restart. Online, every
+visitor gets a private, empty log instead, so one visitor never sees or changes another visitor's orders.
+Nothing here controls real equipment: the STOP command and the work orders are simulated.
 """
 import json
+import os
 import sys
 import time
 from datetime import datetime, timedelta
@@ -16,42 +16,57 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import altair as alt
 import joblib
 import pandas as pd
 import sklearn
 import streamlit as st
 
-from fyp_pdm.config import DATA_PATH, SENSOR_COLUMNS, TARGET
-from fyp_pdm.data import load_dataset
+from fyp_pdm.config import DATA_PATH, SENSOR_COLUMNS, TARGET, TOOL_CHANGE_AT_MIN
+from fyp_pdm.cost_study import best_cost_threshold
+from fyp_pdm.data import load_dataset, make_split
+from fyp_pdm.evaluate import confusion
+from fyp_pdm.explain import explain_table
 from fyp_pdm.features import add_features
-from fyp_pdm.monitor import AlertEngine
+from fyp_pdm.monitor import ADVICE, AlertEngine, ToolChangeRule
 
 MODEL_DIR = ROOT / "results" / "model"
 DEPLOY_DIR = ROOT / "results" / "deployment"
-ALERT_LOG = DEPLOY_DIR / "alert_log.csv"
-ORDERS = DEPLOY_DIR / "work_orders.csv"
+ALERT_LOG, ORDERS = DEPLOY_DIR / "alert_log.csv", DEPLOY_DIR / "work_orders.csv"
 FIG = ROOT / "results" / "figures"
+# True on Streamlit Community Cloud, and in the automated tests so that they never touch a saved log
+ONLINE = str(ROOT).startswith("/mount/src") or os.environ.get("FYP_PRIVATE_LOG") == "1"
 SIM_START = datetime(2026, 1, 1)
 INPUT_COLS = ["Type", *SENSOR_COLUMNS]
+LEVELS = ["NORMAL", "WARNING", "CRITICAL"]
+COLOURS = {"NORMAL": "#2e9e6b", "WARNING": "#d98a00", "CRITICAL": "#c62828"}
+BLUE, ORANGE, GREY = "#2a78d6", "#eb6834", "#9a9892"
+LIMIT_TEXT = {"POWER_OUT_OF_RANGE": "Power outside 3,500 to 9,000 W", "LOW_COOLING_AT_LOW_SPEED": "Low cooling at low speed",
+              "OVERSTRAIN": "Tool overstrain", "TOOL_WEAR_IN_REPLACEMENT_WINDOW": "Tool in replacement window (200 min or more)"}
 
-st.set_page_config(page_title="Machine Failure Prediction - Modified Random Forest", page_icon="⚙️", layout="wide")
+st.set_page_config(page_title="Machine Failure Prediction - Tuned Random Forest", page_icon="⚙️", layout="wide")
+st.markdown("""<style>
+.block-container {padding-top: 2.4rem; max-width: 1280px;}
+.level {border-radius: 10px; padding: 14px 18px; color: #fff; margin-bottom: 8px;}
+.level b {font-size: 1.5rem;} .level span {font-size: 0.95rem;}
+.step {border: 1px solid #d5dce6; border-radius: 10px; padding: 10px 12px; min-height: 124px; background: #f6f8fb;}
+.step b {color: #1f3a5f;} .step p {font-size: 0.86rem; margin: 4px 0 0 0; color: #374151;}
+</style>""", unsafe_allow_html=True)
 
 
+# ---------------------------------------------------------------- loading
 def pick_model() -> Path | None:
     """Prefer a model trained with the same scikit-learn version as this app (no pickle mismatch)."""
-    for name in ("deploy_model.joblib", "final_model.joblib"):
-        p = MODEL_DIR / name
-        if p.exists():
-            v = joblib.load(p).get("sklearn_version")
-            if v in (None, sklearn.__version__) or name == "final_model.joblib":
-                return p
-    return None
+    found = [MODEL_DIR / n for n in ("deploy_model.joblib", "final_model.joblib") if (MODEL_DIR / n).exists()]
+    for p in found:
+        if get_bundle(str(p)).get("sklearn_version") == sklearn.__version__:
+            return p
+    return found[-1] if found else None
 
 
 @st.cache_resource
-def get_engine(path: str):
-    bundle = joblib.load(path)
-    return AlertEngine(bundle), bundle
+def get_bundle(path: str) -> dict:
+    return joblib.load(path)
 
 
 @st.cache_data
@@ -59,309 +74,401 @@ def get_data():
     return load_dataset(DATA_PATH)
 
 
-def styled(df: pd.DataFrame, fmt: dict):
-    """Colour the alert level column (falls back to a plain table if jinja2 is missing)."""
-    try:
-        return df.style.format(fmt).map(level_style, subset=["level"])
-    except (AttributeError, ImportError):
-        return df
+@st.cache_data
+def scored_split(path: str):
+    """Validation and test probabilities of the main split, for the cost calculator."""
+    b, d = get_bundle(path), add_features(get_data())
+    y = d[TARGET].to_numpy(); _, va, te = make_split(y, b["split_seed"])
+    p = b["model"].predict_proba(d[b["features"]])[:, 1]
+    return y[va], p[va], y[te], p[te]
 
 
-def level_style(value):
-    return {"CRITICAL": "background-color:#fbebeb; color:#8a1c1c; font-weight:600",
-            "WARNING": "background-color:#f9eeda; color:#7a4b00; font-weight:600",
-            "INVALID_INPUT": "background-color:#efedff"}.get(value, "")
-
-
-def load_csv(path: Path) -> pd.DataFrame:
-    if not path.exists() or path.stat().st_size == 0:
-        return pd.DataFrame()
+@st.cache_data
+def read_table(path: str) -> pd.DataFrame:
     return pd.read_csv(path)
 
 
-def append_csv(path: Path, rows: list[dict]):
-    if rows:
-        DEPLOY_DIR.mkdir(parents=True, exist_ok=True)
-        fresh = not path.exists() or path.stat().st_size == 0
-        pd.DataFrame(rows).to_csv(path, mode="a", header=fresh, index=False)
+def load_csv(path: Path) -> pd.DataFrame:
+    return pd.read_csv(path) if path.exists() and path.stat().st_size else pd.DataFrame()
+
+
+def readable_limits(limits: str) -> str:
+    return ", ".join(LIMIT_TEXT.get(x, x) for x in limits.split(";") if x)
+
+
+def styled(df: pd.DataFrame, fmt: dict):
+    tint = {"CRITICAL": "background-color:#fbebeb; color:#8a1c1c; font-weight:600",
+            "WARNING": "background-color:#f9eeda; color:#7a4b00; font-weight:600",
+            "INVALID_INPUT": "background-color:#efedff"}
+    try:
+        return df.style.format(fmt).map(lambda v: tint.get(v, ""), subset=["level"])
+    except (AttributeError, ImportError):
+        return df
 
 
 model_path = pick_model()
 if model_path is None:
     st.error("No trained model found. Double-click run_training_live.bat (or run python -m fyp_pdm.live_train) first.")
     st.stop()
-engine, bundle = get_engine(str(model_path))
-data = get_data()
+bundle, data, ss = get_bundle(str(model_path)), get_data(), st.session_state
+if "engine" not in ss:                             # one engine and one log per visitor
+    ss.engine, ss.tool_rule, ss.idx, ss.log = AlertEngine(bundle), ToolChangeRule(), 0, []
+    ss.orders = pd.DataFrame() if ONLINE else load_csv(ORDERS)
+    ss.engine.work_order_count = int(ss.orders["work order"].str.startswith("WO-").sum()) if len(ss.orders) else 0
+    ss.tool_orders = len(ss.orders) - ss.engine.work_order_count
+engine = ss.engine
 stream = data[data["UDI"].isin(engine.test_udi)].sort_values("UDI").reset_index(drop=True)
+T_WARN, T_CRIT = engine.threshold * engine.warn_fraction, engine.threshold
 
-# ---------------------------------------------------------------- sidebar: system status
-with st.sidebar:
-    st.header("System status")
-    st.success("Model loaded")
-    st.write(f"**Model:** {engine.config_name}")
-    st.write(f"**File:** `{model_path.name}`")
-    st.write(f"**Trained with:** scikit-learn {bundle.get('sklearn_version', '?')}"
-             + (f" on {bundle['trained_on']}" if bundle.get("trained_on") else ""))
-    st.write(f"**Settings:** {bundle.get('params', {})}")
-    st.write(f"**Alert thresholds:** WARNING ≥ {engine.threshold * engine.warn_fraction:.3f}, "
-             f"CRITICAL ≥ {engine.threshold:.3f}")
-    n_orders = len(load_csv(ORDERS))
-    st.metric("Work orders on record", n_orders)
-    st.caption("Data: AI4I 2020 (synthetic). STOP commands and work orders are simulated.")
 
-ss = st.session_state
-if "idx" not in ss:
-    ss.idx, ss.log = 0, []
-    prev = load_csv(ORDERS)
-    engine.work_order_count = len(prev)
+def save_orders():
+    if not ONLINE:
+        DEPLOY_DIR.mkdir(parents=True, exist_ok=True)
+        ss.orders.to_csv(ORDERS, index=False)
 
 
 def step(n: int):
-    """Process the next n records exactly as a live feed would, and save alerts + work orders."""
-    new_alerts, new_orders = [], []
-    for _ in range(n):
-        if ss.idx >= len(stream):
-            break
+    """Process the next n records exactly as a live feed would, and save alerts and work orders."""
+    alerts, orders = [], []
+    for _ in range(min(n, len(stream) - ss.idx)):
         row = stream.iloc[ss.idx]
         record = {c: row[c] for c in INPUT_COLS}
         t0 = time.perf_counter()
         result = engine.process(record)
+        change_tool = ss.tool_rule.check(record["Tool wear [min]"])
         ms = (time.perf_counter() - t0) * 1000
         when = (SIM_START + timedelta(minutes=ss.idx)).strftime("%Y-%m-%d %H:%M")
-        entry = {"time (simulated)": when, "UDI": int(row["UDI"]), "Type": row["Type"],
+        entry = {"record": ss.idx + 1, "time (simulated)": when, "UDI": int(row["UDI"]), "type": row["Type"],
                  "probability": round(result["probability"], 3), "level": result["level"],
-                 "action": result["action"], "limits flagged": result["limits"], "ms": round(ms, 1),
-                 "actual (demo only)": int(row[TARGET])}
+                 "reason": readable_limits(result["limits"]) or "-", "ms": round(ms, 1), "actual (demo only)": int(row[TARGET])}
         ss.log.append(entry)
+        base = {"time (simulated)": when, "UDI": int(row["UDI"]), "probability": round(result["probability"], 3)}
         if result["level"] != "NORMAL":
-            new_alerts.append({**entry, "logged_at": datetime.now().isoformat(timespec="seconds")})
+            alerts.append({**entry, "logged_at": datetime.now().isoformat(timespec="seconds")})
         if result["work_order_id"]:
-            new_orders.append({"work order": result["work_order_id"], "time (simulated)": when,
-                               "UDI": int(row["UDI"]), "probability": round(result["probability"], 3),
-                               "suspected causes": result["limits"] or "none flagged", "status": "OPEN",
-                               "closed_at": "", "note": ""})
+            orders.append({"work order": result["work_order_id"], "kind": "Repair (CRITICAL alert)", **base,
+                           "reason": readable_limits(result["limits"]) or "none flagged", "status": "OPEN", "closed_at": "", "note": ""})
+        if change_tool:
+            ss.tool_orders += 1
+            orders.append({"work order": f"TC-{ss.tool_orders:05d}", "kind": "Planned tool change", **base,
+                           "reason": f"Tool wear {record['Tool wear [min]']:.0f} min (limit {TOOL_CHANGE_AT_MIN:.0f})",
+                           "status": "OPEN", "closed_at": "", "note": ""})
         ss.idx += 1
-    append_csv(ALERT_LOG, new_alerts)
-    append_csv(ORDERS, new_orders)
+    if orders:
+        ss.orders = pd.concat([ss.orders, pd.DataFrame(orders)], ignore_index=True)
+        save_orders()
+    if alerts and not ONLINE:
+        DEPLOY_DIR.mkdir(parents=True, exist_ok=True)
+        pd.DataFrame(alerts).to_csv(ALERT_LOG, mode="a", header=not ALERT_LOG.exists(), index=False)
 
 
-def render(show_actual: bool):
-    log = pd.DataFrame(ss.log)
-    c1, c2, c3, c4, c5 = st.columns(5)
-    c1.metric("Records processed", f"{ss.idx:,} / {len(stream):,}")
-    c2.metric("NORMAL", int((log["level"] == "NORMAL").sum()) if len(log) else 0)
-    c3.metric("WARNING", int((log["level"] == "WARNING").sum()) if len(log) else 0)
-    c4.metric("CRITICAL", int((log["level"] == "CRITICAL").sum()) if len(log) else 0)
-    c5.metric("Median time / record", f"{log['ms'].median():.1f} ms" if len(log) else "–")
-    if not len(log):
-        st.info("Press 'Process next batch' or 'Auto-play' to start the simulated sensor stream.")
-        return
-    st.progress(ss.idx / len(stream))
-    st.line_chart(log.set_index("time (simulated)")[["probability"]].tail(300), height=180)
-    cols = [c for c in log.columns if show_actual or c != "actual (demo only)"]
-    left, right = st.columns(2)
-    left.subheader("Latest records")
-    left.dataframe(styled(log[cols].tail(10).iloc[::-1], {"probability": "{:.3f}", "ms": "{:.1f}"}), hide_index=True)
-    alerts = log[log["level"].isin(["WARNING", "CRITICAL"])]
-    right.subheader(f"Alert feed ({len(alerts)})")
-    right.dataframe(styled(alerts[cols].tail(10).iloc[::-1], {"probability": "{:.3f}", "ms": "{:.1f}"}), hide_index=True)
+def restart():
+    ss.idx, ss.log, ss.tool_rule = 0, [], ToolChangeRule()
 
+
+# ---------------------------------------------------------------- charts
+def threshold_rules(axis: str):
+    lines = pd.DataFrame({"v": [T_WARN, T_CRIT], "name": [f"WARNING {T_WARN:.2f}", f"CRITICAL {T_CRIT:.2f}"]})
+    rule = alt.Chart(lines).mark_rule(strokeDash=[5, 4], strokeWidth=1.5).encode(
+        color=alt.Color("name:N", legend=None, scale=alt.Scale(domain=list(lines["name"]), range=[COLOURS["WARNING"], COLOURS["CRITICAL"]])))
+    return rule.encode(**{axis: alt.X("v:Q") if axis == "x" else alt.Y("v:Q")})
+
+
+def stream_chart(log: pd.DataFrame):
+    d = log.tail(400)
+    pts = alt.Chart(d).mark_circle(opacity=0.9).encode(
+        x=alt.X("record:Q", title="Record number", scale=alt.Scale(zero=False, nice=False), axis=alt.Axis(grid=False)),
+        y=alt.Y("probability:Q", title="Failure probability", scale=alt.Scale(domain=[0, 1])),
+        size=alt.Size("level:N", legend=None, scale=alt.Scale(domain=LEVELS, range=[14, 70, 90])),
+        color=alt.Color("level:N", title=None, scale=alt.Scale(domain=LEVELS, range=[COLOURS[k] for k in LEVELS]),
+                        legend=alt.Legend(orient="top")),
+        tooltip=["record", "UDI", "type", "probability", "level", "reason"])
+    return (pts + threshold_rules("y")).resolve_scale(color="independent").properties(height=230)
+
+
+def contribution_chart(table: pd.DataFrame):
+    d = table.head(6).assign(label=lambda t: t["input"] + " = " + t["value"],
+                             effect=lambda t: ["raises risk" if v > 0 else "lowers risk" for v in t["contribution"]])
+    return alt.Chart(d).mark_bar(cornerRadiusEnd=4, height=16).encode(
+        x=alt.X("contribution:Q", title="Change in failure probability"),
+        y=alt.Y("label:N", sort=list(d["label"]), title=None, axis=alt.Axis(labelLimit=260, labelOverlap=False, grid=False)),
+        color=alt.Color("effect:N", title=None, scale=alt.Scale(domain=["raises risk", "lowers risk"], range=[ORANGE, BLUE]),
+                        legend=alt.Legend(orient="top")),
+        tooltip=["input", "value", alt.Tooltip("contribution:Q", format="+.3f")]).properties(height=300)
+
+
+# ---------------------------------------------------------------- sidebar
+with st.sidebar:
+    st.header("System status")
+    st.success(f"{engine.config_name} loaded")
+    p = bundle.get("params", {})
+    st.markdown(f"**{p.get('n_estimators')} trees**, depth {p.get('max_depth')}, {p.get('max_features')} of inputs per split  \n"
+                f"scikit-learn {bundle.get('sklearn_version', '?')}")
+    st.markdown("**Alert levels**")
+    st.markdown(f"🟢 NORMAL below {T_WARN:.2f}  \n🟠 WARNING from {T_WARN:.2f}  \n🔴 CRITICAL from {T_CRIT:.2f}  \n"
+                f"🔧 Tool change at {TOOL_CHANGE_AT_MIN:.0f} min of wear")
+    side_open = st.empty()
+    st.caption("Data: AI4I 2020 (synthetic). The STOP command and the work orders are simulated."
+               + (" Your log is private to this visit." if ONLINE else ""))
 
 st.title("⚙️ Machine Failure Prediction")
-st.caption("Modified Random Forest for Automated Predictive Maintenance · FYP, Faculty of Electrical Engineering, UTM")
-tabs = st.tabs(["Live monitor", "Check one machine", "Batch prediction", "Maintenance log", "Model performance",
-                "Real-machine validation", "About"])
+st.caption("Tuned Random Forest for Automated Predictive Maintenance · Final Year Project, Faculty of Electrical Engineering, UTM")
+tabs = st.tabs(["Overview", "Live monitor", "Check one machine", "Batch prediction", "Maintenance log",
+                "Model performance", "Training data", "Real machine"])
+
+# ---------------------------------------------------------------- overview
+with tabs[0]:
+    st.subheader("From a machine reading to a maintenance action, with no manual step")
+    steps = [("1 Read", "Product type, two temperatures, speed, torque and tool wear"), ("2 Validate", "Missing or impossible readings are rejected"),
+             ("3 Compute", "Power, temperature difference and tool strain"), ("4 Predict", "Tuned Random Forest gives a failure probability"),
+             ("5 Act", "Alert level, reason, simulated stop and work order")]
+    for col, (h, t) in zip(st.columns(5), steps):
+        col.markdown(f'<div class="step"><b>{h}</b><p>{t}</p></div>', unsafe_allow_html=True)
+    st.write("")
+    k = st.columns(4)
+    k[0].metric("F1 over 20 test splits", "0.882", help="Mean of 20 random splits. A standard Random Forest scores 0.708.")
+    k[1].metric("Failures caught, main test set", "58 of 68", help="With 2 false alarms in 2,000 records.")
+    k[2].metric("Real air leaks detected", "4 of 4", help="MetroPT-3 train compressor, tuned Random Forest on raw inputs.")
+    k[3].metric("Time per record", "about 11 ms", help="Median on the laptop.")
+    a, b = st.columns(2)
+    a.markdown("""**Try it in this order**
+1. **Live monitor**: press *Play to the end* to stream 2,000 unseen records.
+2. **Maintenance log**: see the work orders that the alerts opened, and close one.
+3. **Check one machine**: pick a failure example and read why it was flagged.
+4. **Model performance**: change the cost of a missed failure and see the threshold move.""")
+    b.markdown("""**Know the limits**
+- AI4I 2020 is synthetic. The real-machine test has only four failures.
+- Tool-wear failures happen at a random time, so the model cannot predict them. The planned tool-change rule covers them instead.
+- Records are replayed from a file. Nothing is connected to a real machine.""")
+    st.caption("Muhammad Danial Nabil bin Zahid (A23KE0445) · Supervisor: Dr Nurul Aqilla Khamis · Universiti Teknologi Malaysia")
+
 
 # ---------------------------------------------------------------- live monitor
-with tabs[0]:
-    st.subheader("Live monitor (simulated sensor stream of 2,000 held-out records)")
-    b1, b2, b3, b4 = st.columns([1, 1, 1, 2])
-    batch = b4.slider("Records per tick", 1, 100, 20)
-    delay = b4.slider("Wait between ticks in auto-play (s)", 0.0, 1.0, 0.1)
-    show_actual = b4.checkbox("Show actual label (demo only: a real plant would not have it)", value=False)
-    go = b1.button("Process next batch", type="primary")
-    auto = b2.button("Auto-play to the end")
-    if b3.button("Restart stream"):
-        ss.idx, ss.log = 0, []
-        st.rerun()
+def render(show_actual: bool):
+    log = pd.DataFrame(ss.log)
+    c = st.columns(6)
+    c[0].metric(f"Records of {len(stream):,}", f"{ss.idx:,}")
+    for col, lvl in zip(c[1:4], LEVELS):
+        col.metric(lvl, f"{int((log['level'] == lvl).sum()):,}" if len(log) else "0")
+    c[4].metric("Tool changes", int(ss.orders["work order"].str.startswith("TC-").sum()) if len(ss.orders) else 0)
+    c[5].metric("Median time", f"{log['ms'].median():.1f} ms" if len(log) else "-")
+    if not len(log):
+        st.info("Press **Process next batch** or **Play to the end** to start the simulated sensor stream.")
+        return
+    st.progress(ss.idx / len(stream))
+    st.altair_chart(stream_chart(log), width="stretch")
+    cols = [x for x in log.columns if show_actual or x != "actual (demo only)"]
+    fmt = {"probability": "{:.3f}", "ms": "{:.1f}"}
+    alerts = log[log["level"].isin(["WARNING", "CRITICAL"])]
+    st.markdown(f"**Alert feed** ({len(alerts)} so far, newest first)")
+    st.dataframe(styled(alerts[cols].tail(12).iloc[::-1], fmt), hide_index=True, width="stretch")
+    with st.expander("Latest records, all levels"):
+        st.dataframe(styled(log[cols].tail(12).iloc[::-1], fmt), hide_index=True, width="stretch")
+
+
+with tabs[1]:
+    st.subheader("Live monitor")
+    st.caption("A simulated sensor stream of 2,000 records that the model never saw in training.")
+    b1, b2, b3, b4, b5 = st.columns([1.3, 1.2, 1, 1.6, 1.9], vertical_alignment="bottom")
+    go, auto = b1.button("Process next batch", type="primary", width="stretch"), b2.button("Play to the end", width="stretch")
+    if b3.button("Restart", width="stretch"):
+        restart(); st.rerun()
+    batch = b4.slider("Records per step", 10, 200, 50, step=10)
+    show_actual = b5.checkbox("Show the true label (demo only)")
     holder = st.empty()
     if go:
         step(batch)
-    if auto:
-        while ss.idx < len(stream):
-            step(batch)
-            with holder.container():
-                render(show_actual)
-            time.sleep(delay)
+    while auto and ss.idx < len(stream):
+        step(batch)
+        with holder.container():
+            render(show_actual)
+        time.sleep(0.05)
     with holder.container():
         render(show_actual)
 
 # ---------------------------------------------------------------- one machine
-with tabs[1]:
+with tabs[2]:
     st.subheader("Check one machine")
-    presets = {"Normal record (UDI 2)": 2, "Low cooling at low speed (UDI 4139)": 4139,
-               "Power out of range (UDI 5335)": 5335, "Overstrain (UDI 5400)": 5400}
-    choice = st.selectbox("Start from an example", list(presets))
-    ex = data[data["UDI"] == presets[choice]].iloc[0]
-    with st.form("one"):
-        a, b = st.columns(2)
-        type_ = a.selectbox("Product type", ["L", "M", "H"], index=["L", "M", "H"].index(ex["Type"]))
-        air = a.number_input("Air temperature [K]", value=float(ex["Air temperature [K]"]), step=0.1)
-        proc = a.number_input("Process temperature [K]", value=float(ex["Process temperature [K]"]), step=0.1)
-        speed = b.number_input("Rotational speed [rpm]", value=float(ex["Rotational speed [rpm]"]), step=1.0)
-        torque = b.number_input("Torque [Nm]", value=float(ex["Torque [Nm]"]), step=0.1)
-        wear = b.number_input("Tool wear [min]", value=float(ex["Tool wear [min]"]), step=1.0)
-        submitted = st.form_submit_button("Check", type="primary")
-    if submitted:
-        rec = {"Type": type_, "Air temperature [K]": air, "Process temperature [K]": proc,
-               "Rotational speed [rpm]": speed, "Torque [Nm]": torque, "Tool wear [min]": wear}
+    presets = {"Heat dissipation failure (UDI 4139)": 4139, "Power failure (UDI 5335)": 5335, "Overstrain failure (UDI 5400)": 5400,
+               "Worn tool, no other problem (UDI 78)": 78, "Normal operation (UDI 2)": 2}
+    left, right = st.columns([1, 1.25], gap="large")
+    with left:
+        ex = data[data["UDI"] == presets[st.selectbox("Start from an example", list(presets))]].iloc[0]
+        with st.form("one"):
+            a, b = st.columns(2)
+            rec = {"Type": a.selectbox("Product type", ["L", "M", "H"], index=["L", "M", "H"].index(ex["Type"]))}
+            for i, (c, s) in enumerate(zip(SENSOR_COLUMNS, [0.1, 0.1, 1.0, 0.1, 1.0])):
+                rec[c] = (b if i % 2 == 0 else a).number_input(c, value=float(ex[c]), step=s, format="%.1f")
+            st.form_submit_button("Check this reading", type="primary", width="stretch")
+    with right:
         res = engine.process(rec, create_work_order=False)
-        msg = f"{res['level']}: failure probability {res['probability']:.3f}. Action: {res['action']}"
-        {"NORMAL": st.success, "WARNING": st.warning, "CRITICAL": st.error,
-         "INVALID_INPUT": st.error}[res["level"]](msg)
-        if res["level"] != "INVALID_INPUT":
-            st.progress(min(res["probability"], 1.0), text=f"Failure probability {res['probability']:.1%} "
-                        f"(CRITICAL at {engine.threshold:.1%})")
-            feats = add_features(pd.DataFrame([rec])).iloc[0]
-            st.write(f"**Derived values:** power {feats['power_W']:,.0f} W, temperature difference "
-                     f"{feats['temp_diff_K']:.1f} K, tool strain {feats['strain_minNm']:,.0f} min·Nm")
-        st.write("**Documented limits exceeded:** " + (res["limits"] or "none"))
+        if res["level"] == "INVALID_INPUT":
+            st.error(f"INVALID INPUT: {res['limits']}. The reading was rejected and not scored.")
+        else:
+            actions = {"NORMAL": "No action needed.", "WARNING": "Schedule an inspection.", "CRITICAL": "Stop the machine and open a work order (simulated)."}
+            st.markdown(f'<div class="level" style="background:{COLOURS[res["level"]]}"><b>{res["level"]}</b><br>'
+                        f'<span>Failure probability {res["probability"]:.1%}. {actions[res["level"]]}</span></div>', unsafe_allow_html=True)
+            x = add_features(pd.DataFrame([rec]))[engine.features]
+            f = x.iloc[0]
+            m = st.columns(3)
+            m[0].metric("Power", f"{f['power_W']:,.0f} W"); m[1].metric("Temp. difference", f"{f['temp_diff_K']:.1f} K")
+            m[2].metric("Tool strain (min·Nm)", f"{f['strain_minNm']:,.0f}")
+            hits = [h for h in res["limits"].split(";") if h]
+            if rec["Tool wear [min]"] >= TOOL_CHANGE_AT_MIN and "TOOL_WEAR_IN_REPLACEMENT_WINDOW" not in hits:
+                st.info(f"🔧 Planned tool change: wear has reached {TOOL_CHANGE_AT_MIN:.0f} min.")
+            for h in hits:
+                st.markdown(f"**{LIMIT_TEXT[h]}.** {ADVICE[h]}")
+            if not hits:
+                st.markdown("No documented engineering limit is exceeded.")
+            base, table = explain_table(engine.model, x)
+            st.markdown("**Why the model gave this probability**")
+            st.altair_chart(contribution_chart(table), width="stretch")
+            st.caption(f"Starts from the average training risk ({base:.1%}). Every bar is the exact change caused by one input, and all "
+                       "nine together add up to the probability above. It explains the model, it does not prove the physical cause.")
 
 # ---------------------------------------------------------------- batch prediction
-with tabs[2]:
+with tabs[3]:
     st.subheader("Batch prediction")
-    st.write("Upload a CSV with the columns " + ", ".join(f"`{c}`" for c in INPUT_COLS)
-             + ". Every row is checked, scored and given an alert level. No work orders are created here.")
-    up = st.file_uploader("CSV file", type="csv")
-    use_sample = st.button("Or try 200 sample records")
-    frame = None
-    if up is not None:
-        frame = pd.read_csv(up)
-    elif use_sample:
-        frame = data.sample(200, random_state=7)[["UDI", *INPUT_COLS]]
-    if frame is not None:
+    st.write("Score a file of logged readings. Rows with missing or impossible values are rejected, not guessed.")
+    sample = data[INPUT_COLS].iloc[4130:4180]
+    c1, c2 = st.columns([2, 1], vertical_alignment="bottom")
+    up = c1.file_uploader("CSV with the columns " + ", ".join(INPUT_COLS), type="csv")
+    c2.download_button("Download a sample file", sample.to_csv(index=False), "sample_records.csv", width="stretch")
+    use_sample = c2.button("Score the sample file", width="stretch")
+    if up is not None or use_sample:
         try:
-            out = engine.process_frame(frame)
-        except ValueError as e:
-            st.error(str(e))
+            out = engine.process_frame(pd.read_csv(up) if up is not None else sample.reset_index(drop=True))
+        except (ValueError, UnicodeDecodeError, pd.errors.ParserError, pd.errors.EmptyDataError) as e:
+            st.error(f"This file could not be scored. {e}")
         else:
-            counts = out["level"].value_counts()
-            k = st.columns(4)
-            for col, lvl in zip(k, ["NORMAL", "WARNING", "CRITICAL", "INVALID_INPUT"]):
-                col.metric(lvl, int(counts.get(lvl, 0)))
-            st.dataframe(styled(out.sort_values("probability", ascending=False), {"probability": "{:.3f}"}), hide_index=True)
+            for col, lvl in zip(st.columns(4), [*LEVELS, "INVALID_INPUT"]):
+                col.metric(lvl.replace("_", " "), int((out["level"] == lvl).sum()))
+            view = out.assign(reason=[x if lvl == "INVALID_INPUT" else readable_limits(x) or "-" for x, lvl in zip(out["limits"], out["level"])])
+            view = view[["level", "probability", "reason", *[c for c in out.columns if c not in ("level", "probability", "limits", "action")]]]
+            fmt = {"probability": "{:.3f}"} | {c: "{:,.1f}" for c in SENSOR_COLUMNS}
+            st.dataframe(styled(view.sort_values("probability", ascending=False), fmt), hide_index=True, width="stretch")
             st.download_button("Download results (CSV)", out.to_csv(index=False), "batch_predictions.csv")
 
 # ---------------------------------------------------------------- maintenance log
-with tabs[3]:
+with tabs[4]:
     st.subheader("Maintenance log")
-    orders = load_csv(ORDERS)
+    orders = ss.orders
     if orders.empty:
-        st.info("No work orders yet. CRITICAL alerts in the live monitor create them.")
+        st.info("No work orders yet. CRITICAL alerts and worn tools in the live monitor create them.")
     else:
-        for c in ("note", "closed_at"):
-            orders[c] = orders[c].astype(object).where(orders[c].notna(), "").astype(str)
-        o1, o2 = st.columns(2)
-        o1.metric("Open", int((orders["status"] == "OPEN").sum()))
-        o2.metric("Closed", int((orders["status"] == "CLOSED").sum()))
-        open_ids = orders.loc[orders["status"] == "OPEN", "work order"].tolist()
-        if open_ids:
+        for c in ("note", "closed_at", "kind", "reason"):
+            orders[c] = (orders[c] if c in orders else pd.Series("", index=orders.index)).astype(object).fillna("").astype(str)
+        is_open = orders["status"] == "OPEN"
+        o = st.columns(4)
+        o[0].metric("Open", int(is_open.sum())); o[1].metric("Closed", int((~is_open).sum()))
+        o[2].metric("Repair orders", int(orders["work order"].str.startswith("WO-").sum()))
+        o[3].metric("Planned tool changes", int(orders["work order"].str.startswith("TC-").sum()))
+        if is_open.any():
             with st.form("close"):
-                wo = st.selectbox("Work order to close", open_ids)
-                note = st.text_input("Technician note", "Inspected and serviced")
-                if st.form_submit_button("Mark as closed"):
-                    m = orders["work order"] == wo
-                    orders.loc[m, ["status", "closed_at", "note"]] = ["CLOSED", datetime.now().isoformat(timespec="minutes"), note]
-                    orders.to_csv(ORDERS, index=False)
-                    st.rerun()
-        st.dataframe(orders.iloc[::-1], hide_index=True)
-        st.download_button("Download maintenance log (CSV)", orders.to_csv(index=False), "maintenance_log.csv")
-        if st.button("Clear all work orders and alerts (start fresh)"):
+                f1, f2, f3 = st.columns([1.2, 2, 1], vertical_alignment="bottom")
+                wo = f1.selectbox("Work order to close", orders.loc[is_open, "work order"].tolist())
+                note = f2.text_input("Technician note", "Inspected and serviced")
+                if f3.form_submit_button("Mark as closed", width="stretch"):
+                    ss.orders.loc[orders["work order"] == wo, ["status", "closed_at", "note"]] = [
+                        "CLOSED", datetime.now().isoformat(timespec="minutes"), note]
+                    save_orders(); st.rerun()
+        st.dataframe(orders.iloc[::-1], hide_index=True, width="stretch")
+        d1, d2 = st.columns(2)
+        d1.download_button("Download the log (CSV)", orders.to_csv(index=False), "maintenance_log.csv", width="stretch")
+        if d2.button("Clear the log and start fresh", width="stretch"):
             for p in (ORDERS, ALERT_LOG):
-                p.unlink(missing_ok=True)
-            engine.work_order_count = 0
-            st.rerun()
+                if not ONLINE:
+                    p.unlink(missing_ok=True)
+            ss.orders, ss.tool_orders, engine.work_order_count = pd.DataFrame(), 0, 0
+            restart(); st.rerun()
+side_open.metric("Open work orders", int((ss.orders["status"] == "OPEN").sum()) if len(ss.orders) else 0)
 
 # ---------------------------------------------------------------- model performance
-with tabs[4]:
+with tabs[5]:
     st.subheader("Model performance")
-    hp = ROOT / "results" / "tables" / "modified_rf_headline.json"
-    if hp.exists():
-        h = json.loads(hp.read_text())["test_seed42"]
-        m = st.columns(4)
-        m[0].metric("F1 (failure class)", f"{h['f1']:.3f}")
-        m[1].metric("Precision", f"{h['precision']:.3f}")
-        m[2].metric("Recall", f"{h['recall']:.3f}")
-        m[3].metric("PR-AUC", f"{h['pr_auc']:.3f}")
-        st.caption(f"Main test split (2,000 records): {h['tp']} of {h['tp'] + h['fn']} failures caught, {h['fp']} false alarms.")
-    rob = ROOT / "results" / "robustness" / "summary.csv"
-    if rob.exists():
-        st.markdown("**Robustness: 20 random splits, five models (mean ± SD)**")
-        r = pd.read_csv(rob)
-        names = {"modified_rf": "Modified RF (proposed)", "histgb_fe": "HistGB + features", "xgboost_fe": "XGBoost + features",
-                 "rf_tuned_raw": "Tuned RF, raw inputs", "standard_rf": "Standard RF"}
-        show = pd.DataFrame({"Model": r["model"].map(names),
-                             "F1": [f"{a:.3f} ± {b:.3f}" for a, b in zip(r.f1_mean, r.f1_std)],
-                             "Precision": r.precision_mean.round(3), "Recall": r.recall_mean.round(3),
-                             "PR-AUC": r.pr_auc_mean.round(3), "Accuracy": r.accuracy_mean.round(3)})
-        st.dataframe(show, hide_index=True)
-    figs = [("fig11_robustness_f1.png", "F1 over 20 splits"), ("p08_confusion_matrix.png", "Confusion matrix"),
-            ("p09_recall_by_mode.png", "Recall by failure type"), ("p07_pr_curves.png", "Precision-recall curves"),
-            ("p10_importance.png", "Feature importance"), ("p06_modified_rf_steps.png", "Effect of each modification")]
+    y_va, p_va, y_te, p_te = scored_split(str(model_path))
+    tn, fp, fn, tp = confusion(y_te, (p_te >= T_CRIT).astype(int))
+    m = st.columns(4)
+    m[0].metric("F1, main test split", f"{2 * tp / (2 * tp + fp + fn):.3f}"); m[1].metric("Precision", f"{tp / (tp + fp):.3f}")
+    m[2].metric("Recall", f"{tp / (tp + fn):.3f}"); m[3].metric("Caught / missed / false alarms", f"{tp} / {fn} / {fp}")
+    st.markdown("**The same 20 test splits, equal tuning budget (mean ± SD)**")
+    r = read_table(str(ROOT / "results" / "fair_robust" / "robust_summary.csv"))
+    names = {"Random Forest": "Tuned Random Forest (deployed method)", "Decision tree": "Tuned decision tree",
+             "Gradient boosting": "Tuned gradient boosting", "Standard RF": "Standard Random Forest (defaults, 6 raw inputs)"}
+    st.dataframe(pd.DataFrame({"Model": r["method"].map(names), "F1": [f"{a:.3f} ± {b:.3f}" for a, b in zip(r.f1_mean, r.f1_std)],
+                               "Precision": r.precision_mean.round(3), "Recall": r.recall_mean.round(3), "PR-AUC": r.pr_auc_mean.round(3),
+                               "False alarms (40,000 records)": r.fp_total.astype(int)}), hide_index=True, width="stretch")
+    st.caption("The decision tree ties on F1. The Random Forest ranks risk better (PR-AUC), which the WARNING level depends on.")
+    st.divider()
+    st.markdown("**What if a missed failure costs more than a false alarm?**")
+    q1, q2 = st.columns([1, 1.6], gap="large")
+    ratio = q1.select_slider("One missed failure costs as much as this many false alarms", [1, 2, 5, 10, 20, 50, 100], value=10)
+    t_cost = best_cost_threshold(y_va, p_va, ratio)
+    rows = []
+    for name, t in ((f"Deployed threshold {T_CRIT:.2f} (best F1)", T_CRIT), (f"Cost threshold {t_cost:.2f}", t_cost)):
+        _, fp_, fn_, _ = confusion(y_te, (p_te >= t).astype(int))
+        rows.append({"Threshold": name, "Missed failures": fn_, "False alarms": fp_, "Cost (in false alarms)": ratio * fn_ + fp_})
+    q1.caption("The cost threshold is chosen on the validation records, then checked here on the 2,000 test records. "
+               "The deployed alert levels do not change.")
+    q2.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.divider()
+    figs = [(ROOT / "results" / "fair_robust" / "figures" / "robust_f1_20splits.png", "F1 over 20 splits"),
+            (FIG / "p09_recall_by_mode.png", "Recall by failure type"), (FIG / "p10_importance.png", "Inputs the model relies on"),
+            (FIG / "p06_modified_rf_steps.png", "Effect of each tuning step")]
     cols = st.columns(2)
-    for i, (f, cap) in enumerate([x for x in figs if (FIG / x[0]).exists()]):
-        cols[i % 2].image(str(FIG / f), caption=cap)
+    for i, (f, cap) in enumerate(x for x in figs if x[0].exists()):
+        cols[i % 2].image(str(f), caption=cap)
+
+# ---------------------------------------------------------------- training data
+with tabs[6]:
+    st.subheader("Is AI4I 2020 good enough to train on?")
+    ds = ROOT / "results" / "data_study"
+    if (ds / "summary.csv").exists():
+        q, s = json.loads((ds / "audit.json").read_text()), read_table(str(ds / "summary.csv")).set_index("key")
+        m = st.columns(4)
+        m[0].metric("Missing or duplicate rows", q["missing_values"] + q["duplicate_input_rows"])
+        m[1].metric("Rows against the rules", sum(q["rule_vs_flag_mismatches"].values()),
+                    help="Heat, power and overstrain flags recomputed from the documentation for all 10,000 rows.")
+        m[2].metric("F1 of the documented rules", f"{s.loc['rules', 'f1_mean']:.3f}",
+                    help="The failure rules used directly as a classifier, a practical limit for any model. 52 of 339 failures follow no rule.")
+        m[3].metric("F1 of this model", f"{s.loc['current', 'f1_mean']:.3f}",
+                    help="Same 20 splits, with the settings of the deployed model kept fixed. With a new grid search on every split it is 0.882.")
+        c1, c2 = st.columns(2)
+        for col, f, cap in ((c1, "learning_curve.png", "Extra training records add less and less"),
+                            (c2, "retrain_options.png", "Changing the training data")):
+            if (ds / "figures" / f).exists():
+                col.image(str(ds / "figures" / f), caption=cap)
+    st.markdown("**Why not another public dataset?**")
+    st.table(pd.DataFrame([
+        ["AI4I 2020 (used for training)", "Synthetic milling machine", "10,000", "339 failures", "Yes, every row", "Trains the deployed model"],
+        ["MetroPT-3 (used for validation)", "Real train compressor", "1,516,948", "4 failures", "Only in maintenance reports", "Too few failures to train on alone"],
+        ["Azure predictive maintenance", "Synthetic, 100 machines", "876,100", "761 failures", "Failure times", "Also synthetic, and hourly series that need forecasting, not one labelled record"],
+        ["SECOM", "Real semiconductor line", "1,567", "104 fails", "Pass or fail", "Inputs are anonymous, so no physics can be used"],
+        ["Hydraulic systems", "Laboratory test rig", "2,205 cycles", "Condition grades", "Yes", "Grades of wear, not machine failures"],
+        ["NASA C-MAPSS", "Simulated jet engines", "708 training runs", "Every engine fails", "Cycles left", "A remaining-life problem, not failure or no failure"],
+    ], columns=["Dataset", "Source", "Size", "Failures", "Labels", "Verdict for this project"]).set_index("Dataset"))
 
 # ---------------------------------------------------------------- real machine (MetroPT-3)
-with tabs[5]:
-    st.subheader("Real-machine validation: MetroPT-3 metro train air compressor")
-    st.write("The same three modifications were tested on real sensor data from the air production unit of a "
-             "Metro do Porto train (MetroPT-3, UCI dataset 791, Feb-Sep 2020, 1.5 million readings). The four "
-             "air-leak failures come from the operator's maintenance reports. Each failure is tested once, with the "
-             "model trained on the other three (leave-one-failure-out, chronological). The train's own low-pressure "
-             "alarm (LPS) is not an input, so the first model alarm can be compared with it.")
+with tabs[7]:
+    st.subheader("Real machine: MetroPT-3 train air compressor")
+    st.write("The same tuning steps on real sensor data from a Metro do Porto train (February to September 2020, 1.5 million "
+             "readings). Each of the four reported air leaks is tested once, with the model trained on the other three.")
     rd = ROOT / "results" / "realdata"
-    if (rd / "summary.csv").exists():
-        names = {"modified_rf": "Modified RF (proposed)", "histgb_fe": "HistGB + features",
-                 "rf_tuned_raw": "Tuned RF, raw inputs", "standard_rf": "Standard RF"}
-        r = pd.read_csv(rd / "summary.csv")
-        st.markdown("**Results over the four failures (10-minute windows)**")
-        st.dataframe(pd.DataFrame({"Model": r["model"].map(names),
-                                   "Failures detected (of 4)": r["detected"].astype(int),
-                                   "False alarms per week": r["false_alarms_per_week"].round(2),
-                                   "Window F1 (pooled)": r["pooled_f1"].round(3),
-                                   "Window precision": r["pooled_precision"].round(3),
-                                   "Window recall": r["pooled_recall"].round(3),
-                                   "PR-AUC (mean)": r["pr_auc_fold_mean"].round(3)}), hide_index=True)
-        ev = pd.read_csv(rd / "events.csv")
-        pick = st.selectbox("Show the alarm timing of", list(names.values()), index=0)
-        key = {v: k for k, v in names.items()}[pick]
-        e = ev[ev["model"] == key][["failure", "detected", "first_alarm", "minutes_after_reported_start",
-                                    "first_lps", "minutes_before_lps", "false_alarm_episodes", "test_days"]]
-        st.dataframe(e, hide_index=True)
-    if (FIG / "fig12_realdata_timeline.png").exists():
-        st.image(str(FIG / "fig12_realdata_timeline.png"),
-                 caption="Failure probability around each reported failure (dashed lines: alarm thresholds)")
-    st.caption("Real data is much harder than AI4I 2020: the failure intervals are rounded to whole hours and only "
-               "four failures exist, so these results vary a lot between failures.")
-
-# ---------------------------------------------------------------- about
-with tabs[6]:
-    st.subheader("About this system")
-    st.markdown(f"""
-**Model:** {engine.config_name}: a Random Forest modified at three stages: three engineered physical
-inputs (power, temperature difference, tool strain), grid-search tuning scored by PR-AUC, and an alarm
-threshold chosen on validation data. Trained on 6,000 records of the synthetic AI4I 2020 dataset.
-
-**Alert levels:** probability < {engine.threshold * engine.warn_fraction:.2f} NORMAL; from {engine.threshold * engine.warn_fraction:.2f} WARNING
-(schedule an inspection); from {engine.threshold:.2f} CRITICAL (simulated stop command and a work order).
-
-**Saved records:** alerts in `results/deployment/alert_log.csv`, work orders in `results/deployment/work_orders.csv`.
-
-**Limits:** AI4I 2020 is synthetic. On the real MetroPT-3 compressor data (Real-machine validation tab), tuning
-and the validation-chosen threshold carried over (the tuned Random Forest detected all four air leaks), but the
-engineered inputs did not, so they must be redesigned for each machine. Tool-wear and random failures are rarely
-predictable from the AI4I 2020 inputs.
-
-Muhammad Danial Nabil bin Zahid (A23KE0445) · Supervisor: Dr Nurul Aqilla Khamis · Universiti Teknologi Malaysia
-""")
+    names = {"rf_tuned_raw": "Tuned RF, raw inputs", "modified_rf": "Tuned RF, engineered inputs",
+             "histgb_fe": "Gradient boosting, engineered inputs", "standard_rf": "Standard RF"}
+    r, ev = read_table(str(rd / "summary.csv")), read_table(str(rd / "events.csv"))
+    st.dataframe(pd.DataFrame({"Model": r["model"].map(names), "Failures detected (of 4)": r["detected"].astype(int),
+                               "False alarms per week": r["false_alarms_per_week"].round(2), "Window F1": r["pooled_f1"].round(3),
+                               "Precision": r["pooled_precision"].round(3), "Recall": r["pooled_recall"].round(3)}),
+                 hide_index=True, width="stretch")
+    pick = st.selectbox("Alarm timing of", list(names.values()))
+    e = ev[ev["model"] == {v: k for k, v in names.items()}[pick]]
+    st.dataframe(pd.DataFrame({"Failure": e["failure"], "Detected": e["detected"], "First alarm": e["first_alarm"],
+                               "Minutes after reported start": e["minutes_after_reported_start"],
+                               "Minutes before the train's own alarm": e["minutes_before_lps"],
+                               "False alarms": e["false_alarm_episodes"]}), hide_index=True, width="stretch")
+    tl = FIG / "fig12_realdata_timeline_tuned.png"
+    if tl.exists():
+        st.image(str(tl), caption="Failure probability around each reported failure (dashed lines: alarm thresholds)", width=820)
+    st.caption("Tuning and the threshold carried over to the real machine. The three AI4I inputs did not, so inputs must be "
+               "designed again for each machine. With four failures, these results vary a lot from one failure to another.")

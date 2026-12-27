@@ -1,4 +1,4 @@
-# Viva preparation: Machine Failure Prediction Using a Modified Random Forest for Automated Predictive Maintenance
+# Viva preparation: Machine Failure Prediction Using a Tuned Random Forest for Automated Predictive Maintenance
 
 Answer each one in your own words, using the proposal and the code. The short answers below are
 there so you can check yourself. The full title defence (word-by-word, rejected titles, 16 panel
@@ -7,16 +7,16 @@ questions) is in the Title Defence doc.
 All numbers: AI4I 2020, failure class, mean +- SD over 5 stratified test splits unless stated.
 
 1. **Why this title?** Three parts = three objectives. *Machine Failure Prediction* = the task (O1),
-   *Using a Modified Random Forest* = the method and contribution (O2), *for Automated Predictive
+   *Using a Tuned Random Forest* = the method and contribution (O2), *for Automated Predictive
    Maintenance* = the application (O3). No claim of real-time, IoT hardware or a new algorithm.
-2. **What exactly is "modified"?** Three measured steps on top of a standard RF: feature engineering
+2. **Why "tuned" and not "modified"?** The RF algorithm itself (Gini splits, bootstrap sampling, averaging) is unchanged, so "modified" would overclaim. Three measured tuning steps on top of a standard RF: feature engineering
    (+0.180 F1), grid-search tuning with 5-fold CV (+0.007), decision threshold chosen on validation (+0.005).
    F1 0.688 +- 0.076 -> 0.880 +- 0.019.
 3. **Why Random Forest and not the others?** Ten methods on identical data: RF F1 0.729 (best), gradient
    boosting 0.724 (tied; slightly higher PR-AUC), neural network 0.698 and 14x slower to train, SVM 0.616,
    KNN 0.551, logistic regression 0.506, k-means 0.226, Isolation Forest 0.144. RF chosen: best mean F1,
    no scaling, fewer interacting settings, matches [1] and [3].
-4. **Why not a hybrid?** Tested: SMOTE + RF 0.744, k-means + RF 0.868, class weights 0.814. None beats 0.880.
+4. **Why not a hybrid?** Tested: SMOTE + RF 0.744, k-means + RF 0.868, class weights 0.837. None beats 0.880.
 5. **Why not accuracy?** 96.6 % of records are normal, so "never fail" is 96.6 % accurate and useless.
    Use precision, recall, F1 and PR-AUC [5]. ROC-AUC barely separates the models (0.975 vs 0.989);
    PR-AUC does (0.771 vs 0.923, seed 42).
@@ -28,7 +28,8 @@ All numbers: AI4I 2020, failure class, mean +- SD over 5 stratified test splits 
    One test set has only 68 failures, so one split is noisy (seed 42 F1 0.906, 95 % CI 0.847 to 0.956).
 9. **Why can't it catch tool-wear failures?** The dataset fails or replaces the tool at a random time in
    200 to 240 min of wear, and random failures are 0.1 % chance whatever the inputs. Recall: power 98.9 %,
-   overstrain 98.9 %, heat 92.4 %, tool wear 2.2 %. The app flags tool wear >= 200 min with a rule instead.
+   overstrain 98.9 %, heat 92.4 %, tool wear 2.2 %. The app opens a planned tool-change order at 195 min
+   instead, which avoids all 46 tool-wear failures in the data if the new tool does not fail.
 10. **How does the automation work?** Validate -> compute features -> probability p -> NORMAL (p < 0.5t),
     WARNING (0.5t <= p < t), CRITICAL (p >= t: simulated stop + work order) -> log. t = 0.543 (seed 42).
 11. **How do you know the app equals the offline model?** Replay of 2,000 records: 100 % same alert levels,
@@ -36,8 +37,12 @@ All numbers: AI4I 2020, failure class, mean +- SD over 5 stratified test splits 
 12. **What did the replication of Su and Tseng [1] show?** Their protocol (SMOTE + weights) gives F1
     0.728 +- 0.026 (they report 0.722). Without SMOTE and weights the same features give 0.878.
 13. **Limits?** Synthetic data, one dataset, simulated stop and work orders, replayed (not live) stream.
-14. **What is left for FYP2?** Confirm the modification with the supervisor, final evaluation, finish and
-    host the Streamlit app (free Community Cloud), system testing, final report.
+14. **Is the data good enough, and why not retrain on more of it?** No missing or duplicate rows, and the heat, power and
+    overstrain labels match the documented rules in all 10,000 rows. Retraining on 8,000 records instead of 6,000 changes F1 by
+    +0.005 over 20 splits (p = 0.16), so the deployed model is kept.
+15. **The documented rules reach F1 0.919, so why use machine learning?** The rules are known only because the dataset is
+    synthetic. The Random Forest learned nearly the same boundaries from the records alone (0.891 on the same splits), which is
+    what is needed on a real machine where nobody has the rules.
 
 Be ready to run live: `python -m fyp_pdm.train_modified_rf`, `python -m fyp_pdm.replay` and
 `streamlit run app/streamlit_app.py`.
