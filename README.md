@@ -95,20 +95,24 @@ Results: `results/realdata/` and `results/figures/fig12_realdata_timeline.png`.
 ## Results at a glance (mean +- SD over 5 test splits; seed 42 in brackets)
 
 - Standard Random Forest: F1 0.688 +- 0.076 (0.661).
-- Tuned Random Forest: F1 0.880 +- 0.019 (0.906); precision 0.976 (0.967); recall 0.803 (0.853).
-- Each step: feature engineering +0.180, tuning +0.007, threshold +0.005. Hybrids (SMOTE + RF 0.744,
-  k-means + RF 0.868) and class weights (0.837) do not beat it.
+- Tuned Random Forest: F1 0.885 +- 0.021 (0.906); precision 0.983 (0.967); recall 0.806 (0.853).
+- Each step: feature engineering +0.180, tuning +0.010, threshold +0.007. Hybrids (SMOTE + RF 0.793,
+  k-means + RF 0.868) and class weights (0.815) do not beat it.
 - Algorithm comparison (raw inputs): RF 0.729, gradient boosting 0.724, neural network 0.698,
   SVM 0.616, KNN 0.551, logistic regression 0.506, k-means 0.226, Isolation Forest 0.144.
-- Recall by failure type: power 98.9 %, overstrain 98.9 %, heat 92.4 %, tool wear 2.2 % (random by design).
-- Replay: 2,000 records, 60 CRITICAL (58 real failures) + 8 WARNING, identical to offline, median 18 ms per record.
-- Fair 20 splits (FYP2 report): tuned RF 0.882 +- 0.032, decision tree 0.881, gradient boosting 0.847, standard RF 0.708.
-- Training data (FYP2, 20 splits, deployed settings): retraining on 8,000 records changes F1 by +0.005 (p = 0.16) and removing the
-  contradicting labels by -0.004 (p = 0.19), so the deployed model is kept. The documented failure rules alone reach F1 0.919.
+- Recall by failure type: power 98.9 %, overstrain 98.9 %, heat 93.2 %, tool wear 2.2 % (random by design).
+- Replay: 2,000 records, 60 CRITICAL (58 real failures) + 8 WARNING, identical to offline, median 10.7 ms per record.
+- Fair 20 splits (FYP2 report, moved search ranges): tuned RF 0.883 +- 0.035, decision tree 0.871, gradient boosting 0.862, standard RF 0.708.
+  RF, the tree (p = 0.36) and boosting (p = 0.32) are level on F1. RF leads the tree on PR-AUC (0.914 against 0.892, p = 0.027).
+  These p-values are corrected for overlapping splits (Nadeau and Bengio). Table: `results/report_27dec/summary_20splits.csv`.
+  The first run, before the ranges moved, is in `results/fair_robust/` (0.882 / 0.881 / 0.847).
+- Training data (FYP2, 20 splits, deployed settings): retraining on 8,000 records changes F1 by +0.005 (p = 0.62) and removing the
+  contradicting labels by -0.004 (p = 0.67), so the deployed model is kept. The documented failure rules alone reach F1 0.919.
 - Tool-change rule (FYP2): changing the tool at 195 min avoids all 46 tool-wear failures in the data, if the new tool does not fail.
-- Cost threshold (FYP2): the F1 threshold is fine until one missed failure costs about 20 false alarms.
+- Cost threshold (FYP2): a lower threshold only pays off reliably once one missed failure costs about 30 false alarms (saving 29 %, p = 0.014).
 - Earlier 20-split study with a 24-setting grid: tuned RF with engineered inputs F1 0.884 +- 0.033, better than standard RF (0.708), tuned RF on raw inputs (0.756),
-  tuned XGBoost (0.831) and tuned HistGB (0.852) with the same inputs (Wilcoxon p < 0.001).
+  tuned XGBoost (0.831) and tuned HistGB (0.852) with the same inputs. Its Wilcoxon p-values (< 0.001) are not corrected
+  for overlapping splits, so do not use them to claim that RF beats boosting.
 - MetroPT-3 real data (FYP2, leave-one-failure-out): tuned RF on raw inputs detected 4 of 4 air leaks at 0.52 false
   alarms per week; the engineered inputs did not help on this machine (tuned RF with engineered inputs 3 of 4, 1.75 per week).
 
