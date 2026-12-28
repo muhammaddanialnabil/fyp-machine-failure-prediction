@@ -226,7 +226,7 @@ with tabs[0]:
         col.markdown(f'<div class="step"><b>{h}</b><p>{t}</p></div>', unsafe_allow_html=True)
     st.write("")
     k = st.columns(4)
-    k[0].metric("F1 over 20 test splits", "0.882", help="Mean of 20 random splits. A standard Random Forest scores 0.708.")
+    k[0].metric("F1 over 20 test splits", "0.883", help="Mean of 20 random splits. A standard Random Forest scores 0.708.")
     k[1].metric("Failures caught, main test set", "58 of 68", help="With 2 false alarms in 2,000 records.")
     k[2].metric("Real air leaks detected", "4 of 4", help="MetroPT-3 train compressor, tuned Random Forest on raw inputs.")
     k[3].metric("Time per record", "about 11 ms", help="Median on the laptop.")
@@ -392,29 +392,31 @@ with tabs[5]:
     m[0].metric("F1, main test split", f"{2 * tp / (2 * tp + fp + fn):.3f}"); m[1].metric("Precision", f"{tp / (tp + fp):.3f}")
     m[2].metric("Recall", f"{tp / (tp + fn):.3f}"); m[3].metric("Caught / missed / false alarms", f"{tp} / {fn} / {fp}")
     st.markdown("**The same 20 test splits, equal tuning budget (mean ± SD)**")
-    r = read_table(str(ROOT / "results" / "fair_robust" / "robust_summary.csv"))
+    r = read_table(str(ROOT / "results" / "report_27dec" / "summary_20splits.csv"))
     names = {"Random Forest": "Tuned Random Forest (deployed method)", "Decision tree": "Tuned decision tree",
              "Gradient boosting": "Tuned gradient boosting", "Standard RF": "Standard Random Forest (defaults, 6 raw inputs)"}
     st.dataframe(pd.DataFrame({"Model": r["method"].map(names), "F1": [f"{a:.3f} ± {b:.3f}" for a, b in zip(r.f1_mean, r.f1_std)],
                                "Precision": r.precision_mean.round(3), "Recall": r.recall_mean.round(3), "PR-AUC": r.pr_auc_mean.round(3),
                                "False alarms (40,000 records)": r.fp_total.astype(int)}), hide_index=True, width="stretch")
-    st.caption("The decision tree ties on F1. The Random Forest ranks risk better (PR-AUC), which the WARNING level depends on.")
+    st.caption("On F1 the Random Forest, the decision tree (p = 0.36) and gradient boosting (p = 0.32) are level. The Random Forest ranks "
+               "risk better than the tree (PR-AUC, p = 0.027), which the WARNING level depends on. The p-values are corrected for "
+               "splits that share records.")
     st.divider()
     st.markdown("**What if a missed failure costs more than a false alarm?**")
     q1, q2 = st.columns([1, 1.6], gap="large")
-    ratio = q1.select_slider("One missed failure costs as much as this many false alarms", [1, 2, 5, 10, 20, 50, 100], value=10)
+    ratio = q1.select_slider("One missed failure costs as much as this many false alarms", [1, 2, 5, 10, 20, 30, 50, 100], value=10)
     t_cost = best_cost_threshold(y_va, p_va, ratio)
     rows = []
     for name, t in ((f"Deployed threshold {T_CRIT:.2f} (best F1)", T_CRIT), (f"Cost threshold {t_cost:.2f}", t_cost)):
         _, fp_, fn_, _ = confusion(y_te, (p_te >= t).astype(int))
         rows.append({"Threshold": name, "Missed failures": fn_, "False alarms": fp_, "Cost (in false alarms)": ratio * fn_ + fp_})
     q1.caption("The cost threshold is chosen on the validation records, then checked here on the 2,000 test records. "
-               "The deployed alert levels do not change.")
+               "The deployed alert levels do not change. Over 20 splits the saving is only reliable from about 30 false alarms per missed failure.")
     q2.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.divider()
-    figs = [(ROOT / "results" / "fair_robust" / "figures" / "robust_f1_20splits.png", "F1 over 20 splits"),
+    figs = [(ROOT / "results" / "report_27dec" / "figures" / "robust_f1_20splits.png", "F1 over 20 splits"),
             (FIG / "p09_recall_by_mode.png", "Recall by failure type"), (FIG / "p10_importance.png", "Inputs the model relies on"),
-            (FIG / "p06_modified_rf_steps.png", "Effect of each tuning step")]
+            (ROOT / "results" / "report_27dec" / "figures" / "p06_modified_rf_steps.png", "Effect of each tuning step")]
     cols = st.columns(2)
     for i, (f, cap) in enumerate(x for x in figs if x[0].exists()):
         cols[i % 2].image(str(f), caption=cap)
@@ -432,12 +434,12 @@ with tabs[6]:
         m[2].metric("F1 of the documented rules", f"{s.loc['rules', 'f1_mean']:.3f}",
                     help="The failure rules used directly as a classifier, a practical limit for any model. 52 of 339 failures follow no rule.")
         m[3].metric("F1 of this model", f"{s.loc['current', 'f1_mean']:.3f}",
-                    help="Same 20 splits, with the settings of the deployed model kept fixed. With a new grid search on every split it is 0.882.")
+                    help="Same 20 splits, with the settings of the deployed model kept fixed. With a new grid search on every split it is 0.883.")
         c1, c2 = st.columns(2)
-        for col, f, cap in ((c1, "learning_curve.png", "Extra training records add less and less"),
-                            (c2, "retrain_options.png", "Changing the training data")):
-            if (ds / "figures" / f).exists():
-                col.image(str(ds / "figures" / f), caption=cap)
+        for col, f, cap in ((c1, ds / "figures" / "learning_curve.png", "Extra training records add less and less"),
+                            (c2, ROOT / "results" / "report_27dec" / "figures" / "retrain_options.png", "Changing the training data")):
+            if f.exists():
+                col.image(str(f), caption=cap)
     st.markdown("**Why not another public dataset?**")
     st.table(pd.DataFrame([
         ["AI4I 2020 (used for training)", "Synthetic milling machine", "10,000", "339 failures", "Yes, every row", "Trains the deployed model"],

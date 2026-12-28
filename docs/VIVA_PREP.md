@@ -11,12 +11,12 @@ All numbers: AI4I 2020, failure class, mean +- SD over 5 stratified test splits 
    Maintenance* = the application (O3). No claim of real-time, IoT hardware or a new algorithm.
 2. **Why "tuned" and not "modified"?** The RF algorithm itself (Gini splits, bootstrap sampling, averaging) is unchanged, so "modified" would overclaim. Three measured tuning steps on top of a standard RF: feature engineering
    (+0.180 F1), grid-search tuning with 5-fold CV (+0.007), decision threshold chosen on validation (+0.005).
-   F1 0.688 +- 0.076 -> 0.880 +- 0.019.
+   F1 0.688 +- 0.076 -> 0.885 +- 0.021.
 3. **Why Random Forest and not the others?** Ten methods on identical data: RF F1 0.729 (best), gradient
    boosting 0.724 (tied; slightly higher PR-AUC), neural network 0.698 and 14x slower to train, SVM 0.616,
    KNN 0.551, logistic regression 0.506, k-means 0.226, Isolation Forest 0.144. RF chosen: best mean F1,
    no scaling, fewer interacting settings, matches [1] and [3].
-4. **Why not a hybrid?** Tested: SMOTE + RF 0.744, k-means + RF 0.868, class weights 0.837. None beats 0.880.
+4. **Why not a hybrid?** Tested: SMOTE + RF 0.793, k-means + RF 0.868, class weights 0.815. None beats 0.885.
 5. **Why not accuracy?** 96.6 % of records are normal, so "never fail" is 96.6 % accurate and useless.
    Use precision, recall, F1 and PR-AUC [5]. ROC-AUC barely separates the models (0.975 vs 0.989);
    PR-AUC does (0.771 vs 0.923, seed 42).
@@ -39,7 +39,7 @@ All numbers: AI4I 2020, failure class, mean +- SD over 5 stratified test splits 
 13. **Limits?** Synthetic data, one dataset, simulated stop and work orders, replayed (not live) stream.
 14. **Is the data good enough, and why not retrain on more of it?** No missing or duplicate rows, and the heat, power and
     overstrain labels match the documented rules in all 10,000 rows. Retraining on 8,000 records instead of 6,000 changes F1 by
-    +0.005 over 20 splits (p = 0.16), so the deployed model is kept.
+    +0.005 over 20 splits (p = 0.62), so the deployed model is kept.
 15. **The documented rules reach F1 0.919, so why use machine learning?** The rules are known only because the dataset is
     synthetic. The Random Forest learned nearly the same boundaries from the records alone (0.891 on the same splits), which is
     what is needed on a real machine where nobody has the rules.
