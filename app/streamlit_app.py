@@ -415,7 +415,7 @@ with tabs[5]:
     q2.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.divider()
     figs = [(ROOT / "results" / "report_27dec" / "figures" / "robust_f1_20splits.png", "F1 over 20 splits"),
-            (FIG / "p09_recall_by_mode.png", "Recall by failure type"), (FIG / "p10_importance.png", "Inputs the model relies on"),
+            (ROOT / "results" / "report_27dec" / "figures" / "p09_recall_by_mode.png", "Recall by failure type"), (FIG / "p10_importance.png", "Inputs the model relies on"),
             (ROOT / "results" / "report_27dec" / "figures" / "p06_modified_rf_steps.png", "Effect of each tuning step")]
     cols = st.columns(2)
     for i, (f, cap) in enumerate(x for x in figs if x[0].exists()):
