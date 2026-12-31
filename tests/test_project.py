@@ -194,6 +194,23 @@ def test_app_streams_records_and_opens_orders(monkeypatch):
     assert next(m for m in at.metric if m.label == "Records of 2,000").value == "50"
 
 
+def test_app_drops_an_old_module_after_an_online_update(monkeypatch):
+    """The online server once kept the old explain.py in memory after an update, and most tabs showed an error."""
+    pytest.importorskip("streamlit")
+    import fyp_pdm
+    import fyp_pdm.explain as explain
+    from streamlit.testing.v1 import AppTest
+
+    def old_explain_table(model, x):
+        return model.estimators_                           # the old code knew a single forest only
+    monkeypatch.setenv("FYP_PRIVATE_LOG", "1")
+    monkeypatch.setattr(explain, "explain_table", old_explain_table)
+    monkeypatch.setattr(fyp_pdm, "loaded_version", "before the update", raising=False)
+    at = AppTest.from_file(str(RESULTS_DIR.parent / "app" / "streamlit_app.py"), default_timeout=120)
+    at.run()
+    assert not at.exception and len(at.tabs) == 8
+
+
 def test_average_is_the_mean_of_its_three_models(df):
     eng = AlertEngine.load(AVERAGE); x = df.loc[:40, eng.features]
     each = eng.model.member_probabilities(x)

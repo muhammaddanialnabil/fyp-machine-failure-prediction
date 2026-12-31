@@ -17,6 +17,20 @@ os.environ.setdefault("OMP_NUM_THREADS", "1")      # one record at a time: extra
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+
+def forget_old_modules() -> None:
+    """After an online update the running server can keep an old copy of a project file in memory while the page
+    already uses the new one. When any file of fyp_pdm has changed, drop the old copies so they are imported again."""
+    version = tuple(sorted((f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in (ROOT / "fyp_pdm").glob("*.py")))
+    if getattr(sys.modules.get("fyp_pdm"), "loaded_version", None) != version:
+        for name in [n for n in list(sys.modules) if n == "fyp_pdm" or n.startswith("fyp_pdm.")]:
+            sys.modules.pop(name, None)
+        import fyp_pdm
+        fyp_pdm.loaded_version = version
+
+
+forget_old_modules()
+
 import altair as alt
 import joblib
 import pandas as pd
