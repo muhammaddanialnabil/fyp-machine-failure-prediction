@@ -12,6 +12,7 @@ from fyp_pdm.features import FEATURE_SETS, FORBIDDEN, add_features, assert_no_le
 from fyp_pdm.monitor import AlertEngine, classify_level, limit_flags, validate_record
 
 MODEL = RESULTS_DIR / "model" / "final_model.joblib"
+AVERAGE = RESULTS_DIR / "model" / "ensemble_model.joblib"     # the model used by the app
 
 
 @pytest.fixture(scope="module")
@@ -187,6 +188,42 @@ def test_app_streams_records_and_opens_orders(monkeypatch):
     at = AppTest.from_file(str(RESULTS_DIR.parent / "app" / "streamlit_app.py"), default_timeout=120)
     at.run()
     assert not at.exception and len(at.tabs) == 8
+    assert any("Average of three" in x.value for x in at.success)      # the app loaded the three-model version
     next(b for b in at.button if b.label == "Process next batch").click().run()
     assert not at.exception
     assert next(m for m in at.metric if m.label == "Records of 2,000").value == "50"
+
+
+def test_average_is_the_mean_of_its_three_models(df):
+    eng = AlertEngine.load(AVERAGE); x = df.loc[:40, eng.features]
+    each = eng.model.member_probabilities(x)
+    assert each.shape == (41, 3)
+    assert np.allclose(eng.model.predict_proba(x)[:, 1], each.mean(axis=1))
+
+
+def test_average_alarm_level_comes_from_training_records_only(df):
+    import joblib
+    b = joblib.load(AVERAGE)
+    y = df[TARGET].to_numpy(); tr, va, te = make_split(y, 42)
+    pool = np.sort(np.r_[tr, va])
+    assert sorted(df.loc[te, "UDI"]) == sorted(b["test_udi"])
+    assert (b["oof_y"] == y[pool]).all() and len(b["oof_p"]) == 8000
+    assert b["threshold"] == best_f1_threshold(b["oof_y"], b["oof_p"])
+
+
+def test_saved_average_reproduces_the_report(df):
+    eng = AlertEngine.load(AVERAGE); y = df[TARGET].to_numpy(); te = make_split(y, 42)[2]
+    m = metrics(y[te], eng.model.predict_proba(df.loc[te, eng.features])[:, 1], eng.threshold)
+    assert (m["tp"], m["fn"], m["fp"]) == (57, 11, 0)
+
+
+def test_average_explanation_adds_up_and_stream_equals_batch(df):
+    from fyp_pdm.explain import contributions
+    eng = AlertEngine.load(AVERAGE)
+    for udi in (2, 78, 4139, 5335, 5400):
+        row = df.loc[df["UDI"] == udi]; x = row[eng.features]
+        p = eng.model.predict_proba(x)[0, 1]
+        base, c = contributions(eng.model, x)
+        assert base + c.sum() == pytest.approx(p, abs=1e-9)
+        out = eng.process({k: row.iloc[0][k] for k in ["Type", *SENSOR_COLUMNS]})
+        assert out["probability"] == pytest.approx(p, abs=1e-12) and out["level"] == eng.level_for(p)
