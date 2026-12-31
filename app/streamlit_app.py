@@ -26,6 +26,9 @@ def forget_old_modules() -> None:
         for name in [n for n in list(sys.modules) if n == "fyp_pdm" or n.startswith("fyp_pdm.")]:
             sys.modules.pop(name, None)
         import fyp_pdm
+        import streamlit
+        streamlit.cache_resource.clear()               # the saved models in memory still use the old code
+        streamlit.cache_data.clear()
         fyp_pdm.loaded_version = version
 
 

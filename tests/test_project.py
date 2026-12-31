@@ -218,6 +218,20 @@ def test_average_is_the_mean_of_its_three_models(df):
     assert np.allclose(eng.model.predict_proba(x)[:, 1], each.mean(axis=1))
 
 
+def test_average_uses_one_thread_even_on_a_server_with_many(df, monkeypatch):
+    """Online, one thread per core of the whole server made one record take 1.8 s instead of about 10 ms."""
+    from threadpoolctl import threadpool_info, threadpool_limits
+    eng = AlertEngine.load(AVERAGE); boost = eng.model.models[2]; seen = []
+
+    def spy(X, original=type(boost).predict_proba):
+        seen.extend(i["num_threads"] for i in threadpool_info() if i["user_api"] == "openmp")
+        return original(boost, X)
+    monkeypatch.setattr(boost, "predict_proba", spy, raising=False)
+    with threadpool_limits(limits=16, user_api="openmp"):
+        eng.model.predict_proba(df.loc[[0], eng.features]); eng.model.predict_proba(df.loc[:9, eng.features])
+    assert seen and set(seen) == {1}
+
+
 def test_average_alarm_level_comes_from_training_records_only(df):
     import joblib
     b = joblib.load(AVERAGE)
