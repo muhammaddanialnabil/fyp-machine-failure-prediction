@@ -2,13 +2,18 @@
 
 Usage:  python -m fyp_pdm.replay            (all 2,000 test records, no waiting)
         python -m fyp_pdm.replay --delay 0.2 --limit 50   (slow demo of the first 50 records)
+        python -m fyp_pdm.replay --average                (three-model average instead of the tuned forest alone)
 
-Writes results/replay/alert_log.csv, maintenance_log.csv and replay_summary.json.
+Writes alert_log.csv, maintenance_log.csv and replay_summary.json to results/replay/ (the forest) or
+results/ensemble/replay/ (the average).
 """
 import argparse
 import json
+import os
 import time
 from datetime import datetime, timedelta
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")      # one record at a time: extra threads only slow the boosting model down
 
 import numpy as np
 import pandas as pd
@@ -104,5 +109,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--delay", type=float, default=0.0, help="seconds to wait between records")
     ap.add_argument("--limit", type=int, default=None, help="only replay the first N records")
+    ap.add_argument("--average", action="store_true", help="replay through the deployed three-model average")
     a = ap.parse_args()
-    run_replay(delay=a.delay, limit=a.limit)
+    where = {"model_path": RESULTS_DIR / "model" / "ensemble_model.joblib",
+             "out_dir": RESULTS_DIR / "ensemble" / "replay"} if a.average else {}
+    run_replay(delay=a.delay, limit=a.limit, **where)

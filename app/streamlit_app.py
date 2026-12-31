@@ -1,4 +1,4 @@
-"""Machine Failure Prediction Using a Tuned Random Forest - deployed monitoring application (FYP2).
+"""Machine Failure Prediction Using a Tuned Random Forest and Model Averaging - deployed monitoring application (FYP2).
 
 Run from the project folder:   streamlit run app/streamlit_app.py      (Windows: double-click run_app.bat)
 
@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
+os.environ.setdefault("OMP_NUM_THREADS", "1")      # one record at a time: extra threads only slow the boosting model down
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
@@ -44,7 +45,7 @@ BLUE, ORANGE, GREY = "#2a78d6", "#eb6834", "#9a9892"
 LIMIT_TEXT = {"POWER_OUT_OF_RANGE": "Power outside 3,500 to 9,000 W", "LOW_COOLING_AT_LOW_SPEED": "Low cooling at low speed",
               "OVERSTRAIN": "Tool overstrain", "TOOL_WEAR_IN_REPLACEMENT_WINDOW": "Tool in replacement window (200 min or more)"}
 
-st.set_page_config(page_title="Machine Failure Prediction - Tuned Random Forest", page_icon="⚙️", layout="wide")
+st.set_page_config(page_title="Machine Failure Prediction", page_icon="⚙️", layout="wide")
 st.markdown("""<style>
 .block-container {padding-top: 2.4rem; max-width: 1280px;}
 .level {border-radius: 10px; padding: 14px 18px; color: #fff; margin-bottom: 8px;}
@@ -57,11 +58,18 @@ st.markdown("""<style>
 # ---------------------------------------------------------------- loading
 def pick_model() -> Path | None:
     """Prefer a model trained with the same scikit-learn version as this app (no pickle mismatch)."""
-    found = [MODEL_DIR / n for n in ("deploy_model.joblib", "final_model.joblib") if (MODEL_DIR / n).exists()]
+    names = ("ensemble_laptop.joblib", "ensemble_model.joblib", "deploy_model.joblib", "final_model.joblib")
+    found = [MODEL_DIR / n for n in names if (MODEL_DIR / n).exists()]
+    usable = []
     for p in found:
-        if get_bundle(str(p)).get("sklearn_version") == sklearn.__version__:
+        try:
+            version = get_bundle(str(p)).get("sklearn_version")
+        except Exception:                          # saved with another scikit-learn version and not readable here
+            continue
+        if version == sklearn.__version__:
             return p
-    return found[-1] if found else None
+        usable.append(p)
+    return usable[-1] if usable else None
 
 
 @st.cache_resource
@@ -76,11 +84,21 @@ def get_data():
 
 @st.cache_data
 def scored_split(path: str):
-    """Validation and test probabilities of the main split, for the cost calculator."""
+    """Labels and probabilities for the cost calculator: records for choosing a threshold, then the test records."""
     b, d = get_bundle(path), add_features(get_data())
     y = d[TARGET].to_numpy(); _, va, te = make_split(y, b["split_seed"])
     p = b["model"].predict_proba(d[b["features"]])[:, 1]
+    if "oof_p" in b:        # the averaged model trained on the validation records too, so use its out-of-fold scores
+        return b["oof_y"], b["oof_p"], y[te], p[te]
     return y[va], p[va], y[te], p[te]
+
+
+@st.cache_data
+def member_scores(path: str, record: tuple) -> str:
+    """What each of the three models says about one record."""
+    b = get_bundle(path)
+    x = add_features(pd.DataFrame([dict(zip(INPUT_COLS, record))]))[b["features"]]
+    return "Mean of " + ", ".join(f"{n} {v:.1%}" for n, v in zip(b["model"].names, b["model"].member_probabilities(x)[0])) + "."
 
 
 @st.cache_data
@@ -111,6 +129,7 @@ if model_path is None:
     st.error("No trained model found. Double-click run_training_live.bat (or run python -m fyp_pdm.live_train) first.")
     st.stop()
 bundle, data, ss = get_bundle(str(model_path)), get_data(), st.session_state
+AVERAGED = hasattr(bundle["model"], "models")      # False only when an older single-forest file is all there is
 if "engine" not in ss:                             # one engine and one log per visitor
     ss.engine, ss.tool_rule, ss.idx, ss.log = AlertEngine(bundle), ToolChangeRule(), 0, []
     ss.orders = pd.DataFrame() if ONLINE else load_csv(ORDERS)
@@ -202,8 +221,12 @@ with st.sidebar:
     st.header("System status")
     st.success(f"{engine.config_name} loaded")
     p = bundle.get("params", {})
-    st.markdown(f"**{p.get('n_estimators')} trees**, depth {p.get('max_depth')}, {p.get('max_features')} of inputs per split  \n"
-                f"scikit-learn {bundle.get('sklearn_version', '?')}")
+    if AVERAGED:
+        st.markdown("Tuned Random Forest, Extra Trees and gradient boosting, trained on 8,000 records  \n"
+                    f"scikit-learn {bundle.get('sklearn_version', '?')}")
+    else:
+        st.markdown(f"**{p.get('n_estimators')} trees**, depth {p.get('max_depth')}, {p.get('max_features')} of inputs per split  \n"
+                    f"scikit-learn {bundle.get('sklearn_version', '?')}")
     st.markdown("**Alert levels**")
     st.markdown(f"🟢 NORMAL below {T_WARN:.2f}  \n🟠 WARNING from {T_WARN:.2f}  \n🔴 CRITICAL from {T_CRIT:.2f}  \n"
                 f"🔧 Tool change at {TOOL_CHANGE_AT_MIN:.0f} min of wear")
@@ -212,7 +235,7 @@ with st.sidebar:
                + (" Your log is private to this visit." if ONLINE else ""))
 
 st.title("⚙️ Machine Failure Prediction")
-st.caption("Tuned Random Forest for Automated Predictive Maintenance · Final Year Project, Faculty of Electrical Engineering, UTM")
+st.caption("Tuned Random Forest and Model Averaging for Automated Predictive Maintenance · Final Year Project, Faculty of Electrical Engineering, UTM")
 tabs = st.tabs(["Overview", "Live monitor", "Check one machine", "Batch prediction", "Maintenance log",
                 "Model performance", "Training data", "Real machine"])
 
@@ -220,16 +243,20 @@ tabs = st.tabs(["Overview", "Live monitor", "Check one machine", "Batch predicti
 with tabs[0]:
     st.subheader("From a machine reading to a maintenance action, with no manual step")
     steps = [("1 Read", "Product type, two temperatures, speed, torque and tool wear"), ("2 Validate", "Missing or impossible readings are rejected"),
-             ("3 Compute", "Power, temperature difference and tool strain"), ("4 Predict", "Tuned Random Forest gives a failure probability"),
+             ("3 Compute", "Power, temperature difference and tool strain"), ("4 Predict", "Three tree models are averaged into one failure probability" if AVERAGED else "Tuned Random Forest gives a failure probability"),
              ("5 Act", "Alert level, reason, simulated stop and work order")]
     for col, (h, t) in zip(st.columns(5), steps):
         col.markdown(f'<div class="step"><b>{h}</b><p>{t}</p></div>', unsafe_allow_html=True)
     st.write("")
     k = st.columns(4)
-    k[0].metric("F1 over 20 test splits", "0.883", help="Mean of 20 random splits. A standard Random Forest scores 0.708.")
-    k[1].metric("Failures caught, main test set", "58 of 68", help="With 2 false alarms in 2,000 records.")
+    if AVERAGED:
+        k[0].metric("F1 over 20 new test splits", "0.897", help="Mean of 20 splits that were not used to choose the model. The tuned Random Forest alone scores 0.875 on them. The gain is small and not proven (p = 0.24).")
+        k[1].metric("Failures caught, main test set", "57 of 68", help="With no false alarm in 2,000 records. The tuned Random Forest alone: 58 of 68 with 2 false alarms.")
+    else:
+        k[0].metric("F1 over 20 test splits", "0.883", help="Mean of 20 random splits. A standard Random Forest scores 0.708.")
+        k[1].metric("Failures caught, main test set", "58 of 68", help="With 2 false alarms in 2,000 records.")
     k[2].metric("Real air leaks detected", "4 of 4", help="MetroPT-3 train compressor, tuned Random Forest on raw inputs.")
-    k[3].metric("Time per record", "about 11 ms", help="Median on the laptop.")
+    k[3].metric("Time per record", "about 10 ms" if AVERAGED else "about 11 ms", help="Median of 2,000 records on a cloud computer." if AVERAGED else "Median on the laptop.")
     a, b = st.columns(2)
     a.markdown("""**Try it in this order**
 1. **Live monitor**: press *Play to the end* to stream 2,000 unseen records.
@@ -320,11 +347,14 @@ with tabs[2]:
                 st.markdown(f"**{LIMIT_TEXT[h]}.** {ADVICE[h]}")
             if not hits:
                 st.markdown("No documented engineering limit is exceeded.")
+            if AVERAGED:
+                st.caption(member_scores(str(model_path), tuple(rec[c] for c in INPUT_COLS)))
             base, table = explain_table(engine.model, x)
             st.markdown("**Why the model gave this probability**")
             st.altair_chart(contribution_chart(table), width="stretch")
-            st.caption(f"Starts from the average training risk ({base:.1%}). Every bar is the exact change caused by one input, and all "
-                       "nine together add up to the probability above. It explains the model, it does not prove the physical cause.")
+            st.caption(f"Starts from the model's average risk ({base:.1%}). Every bar is the change credited to one input"
+                       + (" (mean of the three models)" if AVERAGED else "") + ", and all nine together add up to the probability "
+                       "above. It explains the model, it does not prove the physical cause.")
 
 # ---------------------------------------------------------------- batch prediction
 with tabs[3]:
@@ -391,9 +421,20 @@ with tabs[5]:
     m = st.columns(4)
     m[0].metric("F1, main test split", f"{2 * tp / (2 * tp + fp + fn):.3f}"); m[1].metric("Precision", f"{tp / (tp + fp):.3f}")
     m[2].metric("Recall", f"{tp / (tp + fn):.3f}"); m[3].metric("Caught / missed / false alarms", f"{tp} / {fn} / {fp}")
-    st.markdown("**The same 20 test splits, equal tuning budget (mean ± SD)**")
+    if AVERAGED:
+        st.markdown("**Why three models are averaged (mean of all test splits)**")
+        e = read_table(str(ROOT / "results" / "ensemble" / "summary.csv"))
+        e = e[e["option"].isin(["now", "mix"])].sort_values(["n", "splits", "option"], ascending=[True, True, False], kind="stable")
+        text = lambda c, d: c.map(lambda v: f"{v:.{d}f}")
+        st.dataframe(pd.DataFrame({"Test splits": e["splits"].map({"20 known splits": "First 20 (used to choose)", "20 new splits": "20 new (to confirm)", "all 40 splits": "All 40"}), "Model": e["option"].map({"now": "Tuned Random Forest alone", "mix": "Average of three (deployed)"}),
+                                   "F1": text(e.f1, 3), "Precision": text(e.precision, 3), "Recall": text(e.recall, 3), "PR-AUC": text(e.pr_auc, 3),
+                                   "False alarms per 2,000": text(e.fp, 2), "Missed of 68": text(e.fn, 1)}), hide_index=True, width="stretch")
+        st.caption("The average scored higher in both rounds, on 34 of 40 splits. The gain is small and not proven: p = 0.24 on the 20 new "
+                   "splits (corrected for splits that share records and for two candidates). About 9 of the 12 failures still missed "
+                   "are random tool-wear failures, which the planned tool change covers.")
+    st.markdown("**How the tuned Random Forest was chosen: the same 20 test splits, equal tuning budget (mean ± SD)**")
     r = read_table(str(ROOT / "results" / "report_27dec" / "summary_20splits.csv"))
-    names = {"Random Forest": "Tuned Random Forest (deployed method)", "Decision tree": "Tuned decision tree",
+    names = {"Random Forest": "Tuned Random Forest" + (" (first of the three)" if AVERAGED else " (deployed method)"), "Decision tree": "Tuned decision tree",
              "Gradient boosting": "Tuned gradient boosting", "Standard RF": "Standard Random Forest (defaults, 6 raw inputs)"}
     st.dataframe(pd.DataFrame({"Model": r["method"].map(names), "F1": [f"{a:.3f} ± {b:.3f}" for a, b in zip(r.f1_mean, r.f1_std)],
                                "Precision": r.precision_mean.round(3), "Recall": r.recall_mean.round(3), "PR-AUC": r.pr_auc_mean.round(3),
@@ -410,12 +451,14 @@ with tabs[5]:
     for name, t in ((f"Deployed threshold {T_CRIT:.2f} (best F1)", T_CRIT), (f"Cost threshold {t_cost:.2f}", t_cost)):
         _, fp_, fn_, _ = confusion(y_te, (p_te >= t).astype(int))
         rows.append({"Threshold": name, "Missed failures": fn_, "False alarms": fp_, "Cost (in false alarms)": ratio * fn_ + fp_})
-    q1.caption("The cost threshold is chosen on the validation records, then checked here on the 2,000 test records. "
-               "The deployed alert levels do not change. Over 20 splits the saving is only reliable from about 30 false alarms per missed failure.")
+    q1.caption("The cost threshold is chosen on " + ("the 8,000 training records, each scored by models that did not see it" if AVERAGED else "the validation records")
+               + ", then checked here on the 2,000 test records. The deployed alert levels do not change."
+               + (" Over 40 splits the saving is only reliable once a missed failure costs about 40 false alarms." if AVERAGED else
+                  " Over 20 splits the saving is only reliable from about 30 false alarms per missed failure."))
     q2.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
     st.divider()
     figs = [(ROOT / "results" / "report_27dec" / "figures" / "robust_f1_20splits.png", "F1 over 20 splits"),
-            (ROOT / "results" / "report_27dec" / "figures" / "p09_recall_by_mode.png", "Recall by failure type"), (FIG / "p10_importance.png", "Inputs the model relies on"),
+            (ROOT / "results" / "report_27dec" / "figures" / "p09_recall_by_mode.png", "Recall by failure type (tuned Random Forest)"), (FIG / "p10_importance.png", "Inputs the tuned Random Forest relies on"),
             (ROOT / "results" / "report_27dec" / "figures" / "p06_modified_rf_steps.png", "Effect of each tuning step")]
     cols = st.columns(2)
     for i, (f, cap) in enumerate(x for x in figs if x[0].exists()):
@@ -433,8 +476,8 @@ with tabs[6]:
                     help="Heat, power and overstrain flags recomputed from the documentation for all 10,000 rows.")
         m[2].metric("F1 of the documented rules", f"{s.loc['rules', 'f1_mean']:.3f}",
                     help="The failure rules used directly as a classifier, a practical limit for any model. 52 of 339 failures follow no rule.")
-        m[3].metric("F1 of this model", f"{s.loc['current', 'f1_mean']:.3f}",
-                    help="Same 20 splits, with the settings of the deployed model kept fixed. With a new grid search on every split it is 0.883.")
+        m[3].metric("F1 of the tuned forest alone", f"{s.loc['current', 'f1_mean']:.3f}",
+                    help="Same 20 splits, with fixed settings. With a new grid search on every split it is 0.883. The average of three models scores 0.906 on these splits.")
         c1, c2 = st.columns(2)
         for col, f, cap in ((c1, ds / "figures" / "learning_curve.png", "Extra training records add less and less"),
                             (c2, ROOT / "results" / "report_27dec" / "figures" / "retrain_options.png", "Changing the training data")):
@@ -459,6 +502,13 @@ with tabs[7]:
     names = {"rf_tuned_raw": "Tuned RF, raw inputs", "modified_rf": "Tuned RF, engineered inputs",
              "histgb_fe": "Gradient boosting, engineered inputs", "standard_rf": "Standard RF"}
     r, ev = read_table(str(rd / "summary.csv")), read_table(str(rd / "events.csv"))
+    avg = ROOT / "results" / "ensemble" / "metropt_summary.csv"
+    if AVERAGED and avg.exists():
+        a = read_table(str(avg)); a = a[a["model"] == "average_raw"]
+        r = pd.concat([a.rename(columns={"window_f1": "pooled_f1", "precision": "pooled_precision", "recall": "pooled_recall"}), r])
+        f = read_table(str(ROOT / "results" / "ensemble" / "metropt_per_failure.csv"))
+        ev = pd.concat([f[f["model"] == "average_raw"], ev])
+        names["average_raw"] = "Average of three models, raw inputs"
     st.dataframe(pd.DataFrame({"Model": r["model"].map(names), "Failures detected (of 4)": r["detected"].astype(int),
                                "False alarms per week": r["false_alarms_per_week"].round(2), "Window F1": r["pooled_f1"].round(3),
                                "Precision": r["pooled_precision"].round(3), "Recall": r["pooled_recall"].round(3)}),
@@ -472,5 +522,8 @@ with tabs[7]:
     tl = FIG / "fig12_realdata_timeline_tuned.png"
     if tl.exists():
         st.image(str(tl), caption="Failure probability around each reported failure (dashed lines: alarm thresholds)", width=820)
+    if "average_raw" in names:
+        st.caption("The average also detects all four leaks but gives about twice as many false alarms as the tuned forest alone "
+                   "(1.11 against 0.52 per week). Its advantage on AI4I 2020 did not carry over to this machine.")
     st.caption("Tuning and the threshold carried over to the real machine. The three AI4I inputs did not, so inputs must be "
                "designed again for each machine. With four failures, these results vary a lot from one failure to another.")

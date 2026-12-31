@@ -1,5 +1,5 @@
-"""Live training demo: trains the tuned Random Forest on the main split (seed 42) step by step,
-printing every stage so it can be watched on screen. Writes only to results/live_run/ (the report
+"""Live training demo: trains the tuned Random Forest on the main split (seed 42) step by step, then the
+three-model average used by the app, printing every stage so it can be watched on screen. Writes only to results/live_run/ (the report
 results are not touched).   python -m fyp_pdm.live_train
 """
 import json, platform, time
@@ -11,6 +11,7 @@ import sklearn
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import GridSearchCV, StratifiedKFold
 
+from . import ensemble
 from .config import RESULTS_DIR, SEED, TARGET, WARN_FRACTION
 from .data import load_dataset, make_split
 from .evaluate import best_f1_threshold, metrics
@@ -92,7 +93,13 @@ def main():
     (OUT / "live_summary.json").write_text(json.dumps({"time": datetime.now().isoformat(), "machine": platform.node(),
         "sklearn": sklearn.__version__, "params": search.best_params_, "threshold": thr,
         "standard_rf": m_std, "modified_rf": m_mod, "seconds": time.perf_counter() - t_all}, indent=2, default=float))
-    bar(f"DONE in {time.perf_counter() - t_all:.0f} s - model saved (results/live_run + results/model/deploy_model.joblib)")
+
+    bar("STEP 8  Average three tree models (the version used by the app), trained on 8,000 records")
+    averaged, m_avg = ensemble.train(df)
+    show("TUNED RF alone", m_mod); show("AVERAGE OF THREE", m_avg)
+    print("  One test split cannot rank them. Over 20 new splits: average F1 0.897, tuned RF 0.875 (p = 0.24, not proven)")
+    joblib.dump(averaged, RESULTS_DIR / "model" / "ensemble_laptop.joblib", compress=3)
+    bar(f"DONE in {time.perf_counter() - t_all:.0f} s - models saved in results/model (deploy_model and ensemble_laptop)")
 
 
 if __name__ == "__main__":
