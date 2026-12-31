@@ -12,6 +12,7 @@ test does not prove it (p = 0.24). Over all 40 splits it is 0.880 to 0.902. See 
 """
 import json
 from datetime import datetime
+from functools import lru_cache
 
 import joblib
 import numpy as np
@@ -20,6 +21,7 @@ import sklearn
 from sklearn.ensemble import ExtraTreesClassifier, HistGradientBoostingClassifier, RandomForestClassifier
 from sklearn.metrics import average_precision_score
 from sklearn.model_selection import StratifiedKFold
+from threadpoolctl import ThreadpoolController
 
 from .config import RESULTS_DIR, SEED, TARGET, WARN_FRACTION
 from .data import load_dataset, make_split
@@ -30,6 +32,17 @@ FE, OUT = FEATURE_SETS["physics"], RESULTS_DIR / "ensemble"
 FOREST = dict(n_estimators=300, max_depth=10, max_features=0.5, min_samples_leaf=1)   # grid search of FYP1, split 42
 WIDER = [{}, dict(max_features=1.0), dict(criterion="entropy"), dict(max_features=1.0, criterion="entropy")]
 NAMES = ["Tuned Random Forest", "Extra Trees", "Gradient boosting"]
+
+
+@lru_cache(maxsize=1)
+def _threads() -> ThreadpoolController:
+    return ThreadpoolController()
+
+
+def one_thread():
+    """Gradient boosting starts one thread per core of the whole server, even for one record. On a shared online server
+    that took 1.8 s instead of about 10 ms, so every prediction here is limited to one thread."""
+    return _threads().limit(limits=1, user_api="openmp")
 
 
 def one_record(forest, x: np.ndarray) -> float:
@@ -50,10 +63,11 @@ class AveragedModel:
 
     def member_probabilities(self, X) -> np.ndarray:
         """One column per model."""
-        if len(X) == 1:
-            x = np.asarray(X, dtype=np.float32)
-            return np.array([[one_record(m, x) if hasattr(m, "estimators_") else m.predict_proba(X)[0, 1] for m in self.models]])
-        return np.column_stack([m.predict_proba(X)[:, 1] for m in self.models])
+        with one_thread():
+            if len(X) == 1:
+                x = np.asarray(X, dtype=np.float32)
+                return np.array([[one_record(m, x) if hasattr(m, "estimators_") else m.predict_proba(X)[0, 1] for m in self.models]])
+            return np.column_stack([m.predict_proba(X)[:, 1] for m in self.models])
 
     def predict_proba(self, X) -> np.ndarray:
         p = self.member_probabilities(X).mean(axis=1)
